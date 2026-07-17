@@ -78,6 +78,7 @@ public enum TerminationTarget: Equatable, Sendable {
 }
 
 public enum TerminationRejectionReason: Equatable, Sendable {
+    case missingProcess
     case protectedPID
     case currentProcess
     case differentUser

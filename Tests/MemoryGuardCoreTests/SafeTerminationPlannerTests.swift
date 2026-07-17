@@ -52,6 +52,22 @@ struct SafeTerminationPlannerTests {
         #expect(rejectionReason(for: 20, in: plan) == .startTimeMismatch)
     }
 
+    @Test func plannerRejectsMissingExpectedRootExplicitly() {
+        let expectedRoot = sample(pid: 25, parentPID: 1)
+
+        let plan = SafeTerminationPlanner.planSubtree(
+            expectedRoot: expectedRoot,
+            currentProcesses: [],
+            currentPID: 99,
+            currentUID: 501
+        )
+
+        #expect(plan.eligibleLeafFirst.isEmpty)
+        #expect(plan.rejected == [
+            TerminationRejection(process: expectedRoot, reason: .missingProcess),
+        ])
+    }
+
     @Test func eligibleDescendantsAreDeepestFirstWithRootLast() {
         let root = sample(pid: 30, parentPID: 1)
         let firstChild = sample(pid: 31, parentPID: 30)

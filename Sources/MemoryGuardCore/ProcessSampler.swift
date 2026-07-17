@@ -21,37 +21,46 @@ public struct LiveProcessSampler: ProcessSampling {
     }
 
     private func listAllPIDs() -> [Int32] {
-        let estimatedCount = proc_listallpids(nil, 0)
+        Self.listAllPIDs(using: proc_listallpids)
+    }
+
+    static func listAllPIDs(
+        using listPIDs: (UnsafeMutableRawPointer?, Int32) -> Int32
+    ) -> [Int32] {
+        let estimatedCount = listPIDs(nil, 0)
         guard estimatedCount > 0 else {
             return []
         }
 
         let maximumCapacity = Int(Int32.max) / MemoryLayout<Int32>.stride
         var capacity = min(Int(estimatedCount) + 64, maximumCapacity)
+        var lastValidPIDs: [Int32] = []
 
         for _ in 0..<Self.maximumListAttempts {
             var pids = [Int32](repeating: 0, count: capacity)
             let bufferSize = capacity * MemoryLayout<Int32>.stride
             let result = pids.withUnsafeMutableBytes { bytes in
-                proc_listallpids(bytes.baseAddress, Int32(bufferSize))
+                listPIDs(bytes.baseAddress, Int32(bufferSize))
             }
             guard result >= 0 else {
                 return []
             }
 
             let returnedCount = min(Int(result), capacity)
+            let validPIDs = Array(pids.prefix(returnedCount)).filter { $0 > 0 }
+            lastValidPIDs = validPIDs
             if returnedCount < capacity {
-                return Array(pids.prefix(returnedCount)).filter { $0 > 0 }
+                return validPIDs
             }
 
             let (doubled, overflow) = capacity.multipliedReportingOverflow(by: 2)
             guard !overflow, capacity < maximumCapacity else {
-                return Array(pids.prefix(returnedCount)).filter { $0 > 0 }
+                return validPIDs
             }
             capacity = min(doubled, maximumCapacity)
         }
 
-        return []
+        return lastValidPIDs
     }
 
     private func sample(pid: Int32, currentUID: UInt32) -> ProcessSample? {

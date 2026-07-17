@@ -12,7 +12,12 @@ public enum SafeTerminationPlanner {
             uniquingKeysWith: { first, _ in first }
         )
         guard let currentRoot = processByPID[expectedRoot.pid] else {
-            return TerminationPlan(eligibleLeafFirst: [], rejected: [])
+            return TerminationPlan(
+                eligibleLeafFirst: [],
+                rejected: [
+                    TerminationRejection(process: expectedRoot, reason: .missingProcess),
+                ]
+            )
         }
         guard
             let expectedStartTime = expectedRoot.startTime,

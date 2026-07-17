@@ -61,9 +61,7 @@ public enum ProcessTreeGrouper {
             current = parent
         }
 
-        let rootPID = visited.min() ?? process.pid
-        let root = processByPID[rootPID] ?? process
-        return .command(rootPID: root.pid, name: normalizedExecutableName(for: root))
+        return .command(rootPID: current.pid, name: normalizedExecutableName(for: current))
     }
 
     private static func normalizedExecutableName(for process: ProcessSample) -> String {

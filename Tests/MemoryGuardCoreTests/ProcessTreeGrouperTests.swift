@@ -64,6 +64,28 @@ struct ProcessTreeGrouperTests {
         #expect(groups.flatMap(\.processes).map(\.pid).sorted() == [600, 601])
     }
 
+    @Test func cappedAncestryUsesHighestReachedAncestorInsteadOfLowestPID() throws {
+        let rootPID: Int32 = 9_000
+        let processes = (0...65).map { depth in
+            let pid = rootPID - Int32(depth)
+            return sample(
+                pid: pid,
+                parentPID: depth == 0 ? 1 : pid + 1,
+                name: "worker-\(pid)",
+                path: "/opt/bin/worker-\(pid)",
+                footprint: 1
+            )
+        }
+        let leaf = try #require(processes.last)
+
+        let group = try #require(
+            ProcessTreeGrouper.group(processes: processes, applications: [])
+                .first { $0.processes.contains(leaf) }
+        )
+
+        #expect(group.identity == .command(rootPID: 8_999, name: "worker-8999"))
+    }
+
     private func sample(
         pid: Int32,
         parentPID: Int32,
