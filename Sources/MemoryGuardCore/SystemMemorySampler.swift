@@ -9,9 +9,12 @@ public struct LiveSystemMemorySampler: SystemMemorySampling {
     public init() {}
 
     public func sample(at timestamp: Date = Date()) -> SystemMemorySnapshot? {
+        let hostPort = mach_host_self()
+        defer { _ = mach_port_deallocate(mach_task_self_, hostPort) }
+
         guard
-            let rawStatistics = readVMStatistics(),
-            let pageSize = readPageSize(),
+            let rawStatistics = readVMStatistics(hostPort: hostPort),
+            let pageSize = readPageSize(hostPort: hostPort),
             let totalBytes = readTotalMemory(),
             let swap = readSwapUsage(),
             let pressure = readPressureLevel()
@@ -29,7 +32,7 @@ public struct LiveSystemMemorySampler: SystemMemorySampling {
         )
     }
 
-    private func readVMStatistics() -> RawVMStatistics? {
+    private func readVMStatistics(hostPort: mach_port_t) -> RawVMStatistics? {
         var statistics = vm_statistics64()
         var count = mach_msg_type_number_t(
             MemoryLayout<vm_statistics64_data_t>.size / MemoryLayout<integer_t>.size
@@ -37,7 +40,7 @@ public struct LiveSystemMemorySampler: SystemMemorySampling {
 
         let result = withUnsafeMutablePointer(to: &statistics) { pointer in
             pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
-                host_statistics64(mach_host_self(), HOST_VM_INFO64, $0, &count)
+                host_statistics64(hostPort, HOST_VM_INFO64, $0, &count)
             }
         }
 
@@ -56,9 +59,9 @@ public struct LiveSystemMemorySampler: SystemMemorySampling {
         )
     }
 
-    private func readPageSize() -> UInt64? {
+    private func readPageSize(hostPort: mach_port_t) -> UInt64? {
         var pageSize: vm_size_t = 0
-        guard host_page_size(mach_host_self(), &pageSize) == KERN_SUCCESS, pageSize > 0 else {
+        guard host_page_size(hostPort, &pageSize) == KERN_SUCCESS, pageSize > 0 else {
             return nil
         }
         return UInt64(pageSize)
