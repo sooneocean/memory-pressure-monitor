@@ -15,17 +15,29 @@ public struct PressureEvent: Codable, Equatable, Sendable {
     public let level: MemoryPressureLevel
     public let topGroups: [PressureEventGroup]
     public let footprintGrowthBytes: Int64?
+    public let activeBytes: UInt64
+    public let wiredBytes: UInt64
+    public let compressedBytes: UInt64
+    public let swapUsedBytes: UInt64
 
     public init(
         timestamp: Date,
         level: MemoryPressureLevel,
         topGroups: [PressureEventGroup],
-        footprintGrowthBytes: Int64?
+        footprintGrowthBytes: Int64?,
+        activeBytes: UInt64,
+        wiredBytes: UInt64,
+        compressedBytes: UInt64,
+        swapUsedBytes: UInt64
     ) {
         self.timestamp = timestamp
         self.level = level
         self.topGroups = topGroups
         self.footprintGrowthBytes = footprintGrowthBytes
+        self.activeBytes = activeBytes
+        self.wiredBytes = wiredBytes
+        self.compressedBytes = compressedBytes
+        self.swapUsedBytes = swapUsedBytes
     }
 }
 

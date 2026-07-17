@@ -1,42 +1,47 @@
 import Foundation
 
 public enum SafeTerminationPlanner {
+    public static func planApplication(
+        expectedApplication: ApplicationIdentity,
+        expectedRoot: ProcessSample,
+        currentProcesses: [ProcessSample],
+        currentPID: Int32,
+        currentUID: UInt32
+    ) -> TerminationPlan {
+        guard expectedApplication.pid == expectedRoot.pid else {
+            return rejectedPlan(process: expectedRoot, reason: .identityMismatch)
+        }
+
+        switch validateCurrentRoot(expectedRoot: expectedRoot, currentProcesses: currentProcesses) {
+        case let .rejected(rejection):
+            return TerminationPlan(eligibleLeafFirst: [], rejected: [rejection])
+        case let .eligible(root):
+            if let reason = rejectionReason(for: root, currentPID: currentPID, currentUID: currentUID) {
+                return rejectedPlan(process: root, reason: reason)
+            }
+            return TerminationPlan(eligibleLeafFirst: [root], rejected: [])
+        }
+    }
+
     public static func planSubtree(
         expectedRoot: ProcessSample,
         currentProcesses: [ProcessSample],
         currentPID: Int32,
         currentUID: UInt32
     ) -> TerminationPlan {
-        let processByPID = Dictionary(
-            currentProcesses.map { ($0.pid, $0) },
-            uniquingKeysWith: { first, _ in first }
-        )
-        guard let currentRoot = processByPID[expectedRoot.pid] else {
-            return TerminationPlan(
-                eligibleLeafFirst: [],
-                rejected: [
-                    TerminationRejection(process: expectedRoot, reason: .missingProcess),
-                ]
-            )
-        }
-        guard
-            let expectedStartTime = expectedRoot.startTime,
-            let currentStartTime = currentRoot.startTime,
-            expectedStartTime == currentStartTime
-        else {
-            return TerminationPlan(
-                eligibleLeafFirst: [],
-                rejected: [
-                    TerminationRejection(process: currentRoot, reason: .startTimeMismatch),
-                ]
-            )
+        let root: ProcessSample
+        switch validateCurrentRoot(expectedRoot: expectedRoot, currentProcesses: currentProcesses) {
+        case let .rejected(rejection):
+            return TerminationPlan(eligibleLeafFirst: [], rejected: [rejection])
+        case let .eligible(validatedRoot):
+            root = validatedRoot
         }
 
         let childrenByParent = Dictionary(
             grouping: currentProcesses.filter { $0.pid != expectedRoot.pid },
             by: \.parentPID
         )
-        let subtree = collectSubtree(root: currentRoot, childrenByParent: childrenByParent)
+        let subtree = collectSubtree(root: root, childrenByParent: childrenByParent)
         var eligible: [(process: ProcessSample, depth: Int)] = []
         var rejected: [TerminationRejection] = []
 
@@ -62,6 +67,45 @@ public enum SafeTerminationPlanner {
         return TerminationPlan(
             eligibleLeafFirst: eligible.map(\.process),
             rejected: rejected
+        )
+    }
+
+    private enum RootValidation {
+        case eligible(ProcessSample)
+        case rejected(TerminationRejection)
+    }
+
+    private static func validateCurrentRoot(
+        expectedRoot: ProcessSample,
+        currentProcesses: [ProcessSample]
+    ) -> RootValidation {
+        let processByPID = Dictionary(
+            currentProcesses.map { ($0.pid, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        guard let root = processByPID[expectedRoot.pid] else {
+            return .rejected(TerminationRejection(process: expectedRoot, reason: .missingProcess))
+        }
+        guard root.userID == expectedRoot.userID else {
+            return .rejected(TerminationRejection(process: root, reason: .identityMismatch))
+        }
+        guard
+            let expectedStartTime = expectedRoot.startTime,
+            let currentStartTime = root.startTime,
+            expectedStartTime == currentStartTime
+        else {
+            return .rejected(TerminationRejection(process: root, reason: .startTimeMismatch))
+        }
+        return .eligible(root)
+    }
+
+    private static func rejectedPlan(
+        process: ProcessSample,
+        reason: TerminationRejectionReason
+    ) -> TerminationPlan {
+        TerminationPlan(
+            eligibleLeafFirst: [],
+            rejected: [TerminationRejection(process: process, reason: reason)]
         )
     }
 

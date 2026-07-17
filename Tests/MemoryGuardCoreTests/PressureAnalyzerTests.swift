@@ -79,6 +79,10 @@ struct PressureAnalyzerTests {
         #expect(decision.event?.topGroups.count == 5)
         #expect(decision.event?.topGroups.map(\.footprintBytes) == [600, 500, 400, 300, 200])
         #expect(decision.event?.footprintGrowthBytes == 2_000)
+        #expect(decision.event?.activeBytes == 200)
+        #expect(decision.event?.wiredBytes == 400)
+        #expect(decision.event?.compressedBytes == 500)
+        #expect(decision.event?.swapUsedBytes == 100)
     }
 
     @Test func eventLeavesGrowthUnknownWithoutFiveMinuteBaseline() {

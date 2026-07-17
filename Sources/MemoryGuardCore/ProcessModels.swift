@@ -73,7 +73,7 @@ public struct ProcessGroup: Equatable, Sendable {
 }
 
 public enum TerminationTarget: Equatable, Sendable {
-    case application(ApplicationIdentity)
+    case application(expectedApplication: ApplicationIdentity, expectedRoot: ProcessSample)
     case subtree(expectedRoot: ProcessSample)
 }
 
@@ -84,6 +84,7 @@ public enum TerminationRejectionReason: Equatable, Sendable {
     case differentUser
     case protectedExecutable
     case startTimeMismatch
+    case identityMismatch
 }
 
 public struct TerminationRejection: Equatable, Sendable {

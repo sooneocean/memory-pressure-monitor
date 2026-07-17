@@ -33,14 +33,14 @@ public struct PressureAnalyzer: Sendable {
             if let warningStartedAt,
                timestamp.timeIntervalSince(warningStartedAt) >= Self.warningDuration,
                mayEmit(level: .warning, at: timestamp) {
-                event = makeEvent(level: .warning, timestamp: timestamp, groups: groups, footprintBytes: footprintBytes)
+                event = makeEvent(level: .warning, snapshot: snapshot, groups: groups, footprintBytes: footprintBytes)
             } else {
                 event = nil
             }
         case .critical:
             warningStartedAt = nil
             if mayEmit(level: .critical, at: timestamp) {
-                event = makeEvent(level: .critical, timestamp: timestamp, groups: groups, footprintBytes: footprintBytes)
+                event = makeEvent(level: .critical, snapshot: snapshot, groups: groups, footprintBytes: footprintBytes)
             } else {
                 event = nil
             }
@@ -86,15 +86,15 @@ public struct PressureAnalyzer: Sendable {
 
     private func makeEvent(
         level: MemoryPressureLevel,
-        timestamp: Date,
+        snapshot: SystemMemorySnapshot,
         groups: [ProcessGroup],
         footprintBytes: UInt64
     ) -> PressureEvent {
         let baseline = footprintHistory.last { entry in
-            entry.timestamp <= timestamp.addingTimeInterval(-Self.growthBaselineDuration)
+            entry.timestamp <= snapshot.timestamp.addingTimeInterval(-Self.growthBaselineDuration)
         }
         return PressureEvent(
-            timestamp: timestamp,
+            timestamp: snapshot.timestamp,
             level: level,
             topGroups: groups
                 .map { PressureEventGroup(name: groupName(for: $0), footprintBytes: $0.knownFootprintBytes) }
@@ -106,7 +106,11 @@ public struct PressureAnalyzer: Sendable {
                 }
                 .prefix(5)
                 .map { $0 },
-            footprintGrowthBytes: baseline.map { signedDifference(footprintBytes, $0.footprintBytes) }
+            footprintGrowthBytes: baseline.map { signedDifference(footprintBytes, $0.footprintBytes) },
+            activeBytes: snapshot.activeBytes,
+            wiredBytes: snapshot.wiredBytes,
+            compressedBytes: snapshot.compressedBytes,
+            swapUsedBytes: snapshot.swap.usedBytes
         )
     }
 

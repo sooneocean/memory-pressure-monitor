@@ -129,6 +129,27 @@ struct JSONLHistoryStoreTests {
         #expect(try Data(contentsOf: target) == original)
     }
 
+    @Test func JSONLRoundTripPreservesEventMemoryCategories() throws {
+        let directory = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let date = Date(timeIntervalSince1970: 1_000_000)
+        let record = HistoryRecord.event(PressureEvent(
+            timestamp: date,
+            level: .critical,
+            topGroups: [PressureEventGroup(name: "Browser", footprintBytes: 400)],
+            footprintGrowthBytes: 100,
+            activeBytes: 200,
+            wiredBytes: 300,
+            compressedBytes: 500,
+            swapUsedBytes: 700
+        ))
+        let store = JSONLHistoryStore(directory: directory, calendar: utcCalendar)
+
+        try store.append(record)
+
+        #expect(try store.load(since: date) == [record])
+    }
+
     private var utcCalendar: Calendar {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(secondsFromGMT: 0)!
@@ -157,7 +178,11 @@ struct JSONLHistoryStoreTests {
             timestamp: timestamp,
             level: .critical,
             topGroups: [],
-            footprintGrowthBytes: nil
+            footprintGrowthBytes: nil,
+            activeBytes: 200,
+            wiredBytes: 300,
+            compressedBytes: 400,
+            swapUsedBytes: 500
         )
     }
 

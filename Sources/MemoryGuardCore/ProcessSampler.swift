@@ -2,7 +2,11 @@ import Darwin
 import Foundation
 
 public protocol ProcessSampling: Sendable {
-    func sampleCurrentUserProcesses() -> [ProcessSample]
+    func sampleCurrentUserProcesses() throws -> [ProcessSample]
+}
+
+public enum ProcessSamplingError: Error, Equatable, Sendable {
+    case listPIDsFailed
 }
 
 public struct LiveProcessSampler: ProcessSampling {
@@ -11,23 +15,26 @@ public struct LiveProcessSampler: ProcessSampling {
 
     public init() {}
 
-    public func sampleCurrentUserProcesses() -> [ProcessSample] {
+    public func sampleCurrentUserProcesses() throws -> [ProcessSample] {
         let currentUID = getuid()
 
-        return listAllPIDs().compactMap { pid in
+        return try listAllPIDs().compactMap { pid in
             sample(pid: pid, currentUID: currentUID)
         }
         .sorted { $0.pid < $1.pid }
     }
 
-    private func listAllPIDs() -> [Int32] {
-        Self.listAllPIDs(using: proc_listallpids)
+    private func listAllPIDs() throws -> [Int32] {
+        try Self.listAllPIDs(using: proc_listallpids)
     }
 
     static func listAllPIDs(
         using listPIDs: (UnsafeMutableRawPointer?, Int32) -> Int32
-    ) -> [Int32] {
+    ) throws -> [Int32] {
         let estimatedCount = listPIDs(nil, 0)
+        guard estimatedCount >= 0 else {
+            throw ProcessSamplingError.listPIDsFailed
+        }
         guard estimatedCount > 0 else {
             return []
         }
@@ -43,7 +50,7 @@ public struct LiveProcessSampler: ProcessSampling {
                 listPIDs(bytes.baseAddress, Int32(bufferSize))
             }
             guard result >= 0 else {
-                return []
+                throw ProcessSamplingError.listPIDsFailed
             }
 
             let returnedCount = min(Int(result), capacity)
