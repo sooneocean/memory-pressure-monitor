@@ -9,16 +9,22 @@ public struct LiveSystemMemorySampler: SystemMemorySampling {
     public init() {}
 
     public func sample(at timestamp: Date = Date()) -> SystemMemorySnapshot? {
-        guard let rawStatistics = readVMStatistics(), let pageSize = readPageSize() else {
+        guard
+            let rawStatistics = readVMStatistics(),
+            let pageSize = readPageSize(),
+            let totalBytes = readTotalMemory(),
+            let swap = readSwapUsage(),
+            let pressure = readPressureLevel()
+        else {
             return nil
         }
 
         return SnapshotMath.make(
             raw: rawStatistics,
             pageSize: pageSize,
-            totalBytes: ProcessInfo.processInfo.physicalMemory,
-            swap: readSwapUsage(),
-            pressure: readPressureLevel(),
+            totalBytes: totalBytes,
+            swap: swap,
+            pressure: pressure,
             timestamp: timestamp
         )
     }
@@ -58,23 +64,44 @@ public struct LiveSystemMemorySampler: SystemMemorySampling {
         return UInt64(pageSize)
     }
 
-    private func readSwapUsage() -> SwapUsage {
+    private func readTotalMemory() -> UInt64? {
+        var totalBytes: UInt64 = 0
+        var size = MemoryLayout<UInt64>.size
+
+        guard
+            sysctlbyname("hw.memsize", &totalBytes, &size, nil, 0) == 0,
+            size == MemoryLayout<UInt64>.size,
+            totalBytes > 0
+        else {
+            return nil
+        }
+
+        return totalBytes
+    }
+
+    private func readSwapUsage() -> SwapUsage? {
         var usage = xsw_usage()
         var size = MemoryLayout<xsw_usage>.size
 
-        guard sysctlbyname("vm.swapusage", &usage, &size, nil, 0) == 0 else {
-            return SwapUsage(totalBytes: 0, usedBytes: 0)
+        guard
+            sysctlbyname("vm.swapusage", &usage, &size, nil, 0) == 0,
+            size == MemoryLayout<xsw_usage>.size
+        else {
+            return nil
         }
 
         return SwapUsage(totalBytes: usage.xsu_total, usedBytes: usage.xsu_used)
     }
 
-    private func readPressureLevel() -> MemoryPressureLevel {
+    private func readPressureLevel() -> MemoryPressureLevel? {
         var value: Int32 = 0
         var size = MemoryLayout<Int32>.size
 
-        guard sysctlbyname("kern.memorystatus_vm_pressure_level", &value, &size, nil, 0) == 0 else {
-            return .unknown
+        guard
+            sysctlbyname("kern.memorystatus_vm_pressure_level", &value, &size, nil, 0) == 0,
+            size == MemoryLayout<Int32>.size
+        else {
+            return nil
         }
 
         return MemoryPressureLevel(rawKernelValue: value)

@@ -1,4 +1,4 @@
-@_exported import Foundation
+import Foundation
 
 public enum MemoryPressureLevel: String, Codable, CaseIterable, Equatable, Sendable {
     case normal

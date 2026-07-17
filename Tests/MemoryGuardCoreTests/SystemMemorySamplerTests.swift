@@ -1,3 +1,4 @@
+import Foundation
 import MemoryGuardCore
 import Testing
 
