@@ -11,7 +11,7 @@ popover plus 24-hour dashboard. The executable is packaged as an ad-hoc-signed
 accessory app in `~/Applications`.
 
 **Tech Stack:** Swift tools 5.10, AppKit, Foundation, Mach, libproc,
-ServiceManagement, UserNotifications, XCTest, shell packaging scripts.
+ServiceManagement, UserNotifications, Swift Testing, shell packaging scripts.
 
 ## Global Constraints
 
@@ -28,6 +28,8 @@ ServiceManagement, UserNotifications, XCTest, shell packaging scripts.
   revalidated immediately before normal termination or `SIGTERM`.
 - Idle physical footprint target is below 80 MiB; closed-popover CPU average is
   below 1% over five minutes.
+- Automated tests run through `bash scripts/test.sh`, which finds the active
+  developer directory and exposes its test-only `Testing.framework` to SwiftPM.
 
 ---
 
@@ -38,6 +40,7 @@ ServiceManagement, UserNotifications, XCTest, shell packaging scripts.
 - Create: `Sources/MemoryGuardCore/MemoryModels.swift`
 - Create: `Sources/MemoryGuardCore/SystemMemorySampler.swift`
 - Create: `Sources/MemoryGuardCore/ByteFormatting.swift`
+- Create: `scripts/test.sh`
 - Test: `Tests/MemoryGuardCoreTests/SystemMemorySamplerTests.swift`
 - Test: `Tests/MemoryGuardCoreTests/ByteFormattingTests.swift`
 - Test: `Tests/MemoryGuardCoreTests/LiveSystemSamplerTests.swift`
@@ -57,11 +60,13 @@ ServiceManagement, UserNotifications, XCTest, shell packaging scripts.
 Create a Swift package with library target `MemoryGuardCore`, executable target
 `MemoryGuard`, and test target `MemoryGuardCoreTests`. Tests must assert:
 
+Tests use `import Testing`, `@Test`, and `#expect`; they do not import XCTest:
+
 ```swift
-XCTAssertEqual(MemoryPressureLevel(rawKernelValue: 1), .normal)
-XCTAssertEqual(MemoryPressureLevel(rawKernelValue: 2), .warning)
-XCTAssertEqual(MemoryPressureLevel(rawKernelValue: 4), .critical)
-XCTAssertEqual(MemoryPressureLevel(rawKernelValue: 99), .unknown)
+#expect(MemoryPressureLevel(rawKernelValue: 1) == .normal)
+#expect(MemoryPressureLevel(rawKernelValue: 2) == .warning)
+#expect(MemoryPressureLevel(rawKernelValue: 4) == .critical)
+#expect(MemoryPressureLevel(rawKernelValue: 99) == .unknown)
 
 let snapshot = SnapshotMath.make(
     raw: .init(freePages: 2, activePages: 3, inactivePages: 4,
@@ -71,13 +76,13 @@ let snapshot = SnapshotMath.make(
     swap: .init(totalBytes: 0, usedBytes: 0),
     pressure: .warning, timestamp: Date(timeIntervalSince1970: 100)
 )
-XCTAssertEqual(snapshot.compressedBytes, 98_304)
-XCTAssertEqual(snapshot.pressure, .warning)
+#expect(snapshot.compressedBytes == 98_304)
+#expect(snapshot.pressure == .warning)
 ```
 
 - [ ] **Step 2: Run the tests and verify RED**
 
-Run `swift test --filter SystemMemorySamplerTests`.
+Run `bash scripts/test.sh --filter SystemMemorySamplerTests`.
 Expected: compile failure because the model and `SnapshotMath` types do not
 exist.
 
@@ -89,9 +94,9 @@ kernel counters saturate at `UInt64.max` rather than wrapping.
 
 - [ ] **Step 4: Verify GREEN and add formatting RED/GREEN**
 
-Run `swift test --filter SystemMemorySamplerTests`, then add formatting cases
+Run `bash scripts/test.sh --filter SystemMemorySamplerTests`, then add formatting cases
 for bytes, MiB, and GiB using binary units and one decimal place. Run
-`swift test --filter ByteFormattingTests` before and after implementation.
+`bash scripts/test.sh --filter ByteFormattingTests` before and after implementation.
 
 - [ ] **Step 5: Add live sampler test first, then native adapter**
 
@@ -103,7 +108,7 @@ spawn or parse CLI tools.
 
 - [ ] **Step 6: Run full tests and commit**
 
-Run `swift test`. Expected: all Task 1 tests pass.
+Run `bash scripts/test.sh`. Expected: all Task 1 tests pass.
 Commit message: `feat: add native system memory sampling`.
 
 ---
@@ -140,7 +145,7 @@ ChatGPT PID 200 owns Codex PID 201 which owns Node PID 202, and orphan Node PID
 the orphan forms a command group, unreadable footprint remains counted as
 unavailable rather than zero, and a parent cycle terminates safely.
 
-Run `swift test --filter ProcessTreeGrouperTests`.
+Run `bash scripts/test.sh --filter ProcessTreeGrouperTests`.
 Expected: compile failure because the process types do not exist.
 
 - [ ] **Step 2: Implement immutable process values and grouping**
@@ -152,7 +157,7 @@ groups by known footprint descending.
 
 - [ ] **Step 3: Verify grouping GREEN**
 
-Run `swift test --filter ProcessTreeGrouperTests`.
+Run `bash scripts/test.sh --filter ProcessTreeGrouperTests`.
 Expected: all ancestry, orphan, unavailable, and cycle cases pass.
 
 - [ ] **Step 4: Write safe-plan tests and verify RED**
@@ -165,7 +170,7 @@ last.
 - [ ] **Step 5: Implement planner and verify GREEN**
 
 The planner returns data only; it must not call `kill`. Run
-`swift test --filter SafeTerminationPlannerTests`.
+`bash scripts/test.sh --filter SafeTerminationPlannerTests`.
 
 - [ ] **Step 6: Add live libproc adapter RED/GREEN**
 
@@ -176,7 +181,7 @@ a start time, and has a nonzero `ri_phys_footprint`. Implement with
 
 - [ ] **Step 7: Run full tests and commit**
 
-Run `swift test`. Commit message:
+Run `bash scripts/test.sh`. Commit message:
 `feat: group process trees and plan safe termination`.
 
 ---
@@ -213,7 +218,7 @@ cooldown. Assert top-five groups and five-minute growth are captured.
 
 Use elapsed `Date` durations rather than sample counts so foreground/background
 interval changes do not alter semantics. Run
-`swift test --filter PressureAnalyzerTests`.
+`bash scripts/test.sh --filter PressureAnalyzerTests`.
 
 - [ ] **Step 3: Add history corruption/retention tests and verify RED**
 
@@ -229,7 +234,7 @@ whole day for a one-minute append.
 
 - [ ] **Step 5: Run full tests and commit**
 
-Run `swift test`. Commit message:
+Run `bash scripts/test.sh`. Commit message:
 `feat: record pressure events and local history`.
 
 ---
@@ -264,7 +269,7 @@ Run `swift test`. Commit message:
 
 Assert pressure labels/colours, stale-state copy, top-five ordering, unavailable
 footprint copy, and empty-state copy. Run
-`swift test --filter AppViewStateTests`.
+`bash scripts/test.sh --filter AppViewStateTests`.
 
 - [ ] **Step 2: Implement view-state projection and verify GREEN**
 
@@ -300,7 +305,7 @@ act only on confirmation. GUI apps use `terminate()`. Development subtrees send
 
 - [ ] **Step 7: Compile, test, and commit**
 
-Run `swift test` and `swift build -c release`.
+Run `bash scripts/test.sh` and `swift build -c release`.
 Commit message: `feat: add native memory guard interface`.
 
 ---
@@ -359,7 +364,7 @@ and terminate it normally. Record measured values in README.
 Run:
 
 ```bash
-swift test
+bash scripts/test.sh
 swift build -c release
 bash scripts/build-app.sh
 bash scripts/smoke-test.sh

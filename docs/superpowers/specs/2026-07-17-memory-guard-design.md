@@ -113,6 +113,9 @@ minute.
 - Minimum deployment target: macOS 13.
 - Build environment: the installed Apple Swift 6.2.3 compiler and macOS 26.2
   SDK, using Swift tools/language compatibility 5.10.
+- Tests use the Command Line Tools `Testing.framework` through
+  `scripts/test.sh`; the wrapper derives the framework path from
+  `xcode-select -p` and does not link Testing into production targets.
 - A build script creates `dist/MemoryGuard.app`, writes the required
   `Info.plist`, and applies an ad-hoc signature.
 - Installation copies the app to `~/Applications/MemoryGuard.app`; it does not
@@ -132,6 +135,5 @@ minute.
   and code signature.
 - Runtime smoke verifies that the installed app launches as an accessory app,
   stays running with no Dock icon, produces current metrics, and exits cleanly.
-- Final verification includes `swift test`, release build, bundle verification,
-  runtime smoke, and an independent code review.
-
+- Final verification includes `bash scripts/test.sh`, release build, bundle
+  verification, runtime smoke, and an independent code review.
