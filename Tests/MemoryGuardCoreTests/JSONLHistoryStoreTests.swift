@@ -1,5 +1,5 @@
 import Foundation
-import MemoryGuardCore
+@testable import MemoryGuardCore
 import Testing
 
 struct JSONLHistoryStoreTests {
@@ -41,6 +41,55 @@ struct JSONLHistoryStoreTests {
         #expect(FileManager.default.fileExists(atPath: directory.appendingPathComponent("1970-01-12.jsonl").path))
     }
 
+    @Test func concurrentStoresAppendEveryRecordDuringCreateAndExistingFileRaces() async throws {
+        let directory = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let origin = Date(timeIntervalSince1970: 1_000_000)
+        let calendar = utcCalendar
+
+        try await appendConcurrently(to: directory, calendar: calendar, origin: origin, phase: 0)
+        try await appendConcurrently(to: directory, calendar: calendar, origin: origin, phase: 1)
+
+        let loaded = try JSONLHistoryStore(directory: directory, calendar: calendar).load(since: origin)
+        #expect(loaded.count == 256)
+        #expect(Set(loaded.map(\.timestamp)).count == 256)
+    }
+
+    @Test func loadAndPruneIgnoreDateNamedSymlinks() throws {
+        let directory = try makeTemporaryDirectory()
+        let externalDirectory = try makeTemporaryDirectory()
+        defer {
+            try? FileManager.default.removeItem(at: directory)
+            try? FileManager.default.removeItem(at: externalDirectory)
+        }
+        let date = Date(timeIntervalSince1970: 1_000_000)
+        let externalStore = JSONLHistoryStore(directory: externalDirectory, calendar: utcCalendar)
+        try externalStore.append(.point(point(at: date)))
+        let target = externalDirectory.appendingPathComponent("1970-01-12.jsonl")
+        let symlink = directory.appendingPathComponent("1970-01-12.jsonl")
+        try FileManager.default.createSymbolicLink(atPath: symlink.path, withDestinationPath: target.path)
+        let store = JSONLHistoryStore(directory: directory, calendar: utcCalendar)
+
+        #expect(try store.load(since: date).isEmpty)
+        try store.prune(before: date.addingTimeInterval(86_400))
+        #expect(FileManager.default.fileExists(atPath: symlink.path))
+        #expect(FileManager.default.fileExists(atPath: target.path))
+    }
+
+    @Test func pruneKeepsCutoffDayAndDeletesOnlyPriorDailyFiles() throws {
+        let directory = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = JSONLHistoryStore(directory: directory, calendar: utcCalendar)
+        let cutoff = utcCalendar.date(from: DateComponents(year: 1970, month: 1, day: 12, hour: 15))!
+
+        try store.append(.point(point(at: cutoff.addingTimeInterval(-60 * 60))))
+        try store.append(.point(point(at: cutoff.addingTimeInterval(-24 * 60 * 60))))
+        try store.prune(before: cutoff)
+
+        #expect(FileManager.default.fileExists(atPath: directory.appendingPathComponent("1970-01-12.jsonl").path))
+        #expect(FileManager.default.fileExists(atPath: directory.appendingPathComponent("1970-01-11.jsonl").path) == false)
+    }
+
     private var utcCalendar: Calendar {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(secondsFromGMT: 0)!
@@ -71,5 +120,31 @@ struct JSONLHistoryStoreTests {
             topGroups: [],
             footprintGrowthBytes: nil
         )
+    }
+
+    private func appendConcurrently(
+        to directory: URL,
+        calendar: Calendar,
+        origin: Date,
+        phase: Int
+    ) async throws {
+        try await withThrowingTaskGroup(of: Void.self) { tasks in
+            for writer in 0..<8 {
+                tasks.addTask {
+                    let store = JSONLHistoryStore(directory: directory, calendar: calendar)
+                    for record in 0..<16 {
+                        let timestamp = origin.addingTimeInterval(TimeInterval(phase * 10_000 + writer * 100 + record))
+                        try store.append(.point(HistoryPoint(
+                            timestamp: timestamp,
+                            pressure: .normal,
+                            freeBytes: 100,
+                            compressedBytes: 200,
+                            swapUsedBytes: 300
+                        )))
+                    }
+                }
+            }
+            try await tasks.waitForAll()
+        }
     }
 }

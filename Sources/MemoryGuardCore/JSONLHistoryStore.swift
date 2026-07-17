@@ -1,14 +1,19 @@
 import Foundation
+import Darwin
 
 public struct JSONLHistoryStore {
     private let directory: URL
-    private var calendar: Calendar
+    private let calendar: Calendar
 
-    public init(
-        directory: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("MemoryGuard/history", isDirectory: true),
-        calendar: Calendar = .current
-    ) {
+    public init() {
+        self.init(
+            directory: FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent("Library/Application Support/MemoryGuard/History", isDirectory: true),
+            calendar: .current
+        )
+    }
+
+    init(directory: URL, calendar: Calendar) {
         self.directory = directory
         self.calendar = calendar
     }
@@ -17,17 +22,12 @@ public struct JSONLHistoryStore {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let fileURL = directory.appendingPathComponent(fileName(for: record.timestamp))
         let data = try encoder().encode(record) + Data([0x0A])
+        let fileDescriptor = try openForAppending(fileURL.path)
+        defer { _ = Darwin.close(fileDescriptor) }
 
-        if !FileManager.default.fileExists(atPath: fileURL.path) {
-            guard FileManager.default.createFile(atPath: fileURL.path, contents: nil) else {
-                throw CocoaError(.fileWriteUnknown)
-            }
-        }
-
-        let handle = try FileHandle(forWritingTo: fileURL)
-        defer { try? handle.close() }
-        try handle.seekToEnd()
-        try handle.write(contentsOf: data)
+        try lock(fileDescriptor)
+        defer { _ = flock(fileDescriptor, LOCK_UN) }
+        try writeAll(data, to: fileDescriptor)
     }
 
     public func load(since: Date) throws -> [HistoryRecord] {
@@ -42,7 +42,7 @@ public struct JSONLHistoryStore {
         )
         var records: [HistoryRecord] = []
         let decoder = decoder()
-        for file in files.filter({ $0.pathExtension == "jsonl" }).sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+        for file in files.filter(isHistoryFile).sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
             let data = try Data(contentsOf: file)
             for line in data.split(separator: 0x0A, omittingEmptySubsequences: true) {
                 guard let record = try? decoder.decode(HistoryRecord.self, from: Data(line)), record.timestamp >= since else {
@@ -59,11 +59,69 @@ public struct JSONLHistoryStore {
             return
         }
 
+        let cutoffDay = calendar.startOfDay(for: cutoff)
         for file in try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) {
-            guard let fileDate = date(fromFileName: file.lastPathComponent), fileDate < cutoff else {
+            guard isHistoryFile(file), let fileDate = date(fromFileName: file.lastPathComponent), fileDate < cutoffDay else {
                 continue
             }
             try FileManager.default.removeItem(at: file)
+        }
+    }
+
+    private func isHistoryFile(_ file: URL) -> Bool {
+        guard date(fromFileName: file.lastPathComponent) != nil,
+              let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+              values.isRegularFile == true,
+              values.isSymbolicLink != true else {
+            return false
+        }
+        return true
+    }
+
+    private func openForAppending(_ path: String) throws -> Int32 {
+        while true {
+            let fileDescriptor = Darwin.open(
+                path,
+                O_CREAT | O_WRONLY | O_APPEND | O_CLOEXEC,
+                mode_t(S_IRUSR | S_IWUSR)
+            )
+            if fileDescriptor >= 0 {
+                return fileDescriptor
+            }
+            let code = errno
+            guard code == EINTR else {
+                throw POSIXFailure(operation: "open", errno: code)
+            }
+        }
+    }
+
+    private func lock(_ fileDescriptor: Int32) throws {
+        while flock(fileDescriptor, LOCK_EX) != 0 {
+            let code = errno
+            guard code == EINTR else {
+                throw POSIXFailure(operation: "flock", errno: code)
+            }
+        }
+    }
+
+    private func writeAll(_ data: Data, to fileDescriptor: Int32) throws {
+        try data.withUnsafeBytes { rawBuffer in
+            guard var pointer = rawBuffer.baseAddress else {
+                return
+            }
+            var remaining = rawBuffer.count
+            while remaining > 0 {
+                let written = Darwin.write(fileDescriptor, pointer, remaining)
+                if written > 0 {
+                    pointer = pointer.advanced(by: written)
+                    remaining -= written
+                    continue
+                }
+                let code = errno
+                guard written == -1, code == EINTR else {
+                    throw POSIXFailure(operation: "write", errno: code)
+                }
+            }
         }
     }
 
@@ -113,5 +171,14 @@ public struct JSONLHistoryStore {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return formatter
+    }
+}
+
+private struct POSIXFailure: Error, LocalizedError {
+    let operation: String
+    let errno: Int32
+
+    var errorDescription: String? {
+        "\(operation) failed with errno \(errno): \(String(cString: Darwin.strerror(errno)))"
     }
 }

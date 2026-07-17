@@ -6,6 +6,7 @@ public struct PressureAnalyzer: Sendable {
     private static let growthBaselineDuration: TimeInterval = 5 * 60
 
     private var warningStartedAt: Date?
+    private var lastAcceptedTimestamp: Date?
     private var lastEventAt: [MemoryPressureLevel: Date] = [:]
     private var lastEmittedLevel: MemoryPressureLevel?
     private var footprintHistory: [(timestamp: Date, footprintBytes: UInt64)] = []
@@ -17,6 +18,10 @@ public struct PressureAnalyzer: Sendable {
         groups: [ProcessGroup]
     ) -> PressureDecision {
         let timestamp = snapshot.timestamp
+        guard lastAcceptedTimestamp.map({ timestamp >= $0 }) ?? true else {
+            return PressureDecision(event: nil)
+        }
+        lastAcceptedTimestamp = timestamp
         let footprintBytes = totalFootprint(of: groups)
         let event: PressureEvent?
 

@@ -93,6 +93,47 @@ struct PressureAnalyzerTests {
         #expect(decision.event?.footprintGrowthBytes == nil)
     }
 
+    @Test func staleBaselineCannotReplaceNewerFiveMinuteBaseline() {
+        var analyzer = PressureAnalyzer()
+        let origin = Date(timeIntervalSince1970: 1_000)
+
+        _ = analyzer.ingest(snapshot: snapshot(at: origin, pressure: .normal), groups: [group(name: "old", footprint: 100)])
+        _ = analyzer.ingest(snapshot: snapshot(at: origin.addingTimeInterval(300), pressure: .normal), groups: [group(name: "new", footprint: 200)])
+        _ = analyzer.ingest(snapshot: snapshot(at: origin.addingTimeInterval(100), pressure: .normal), groups: [group(name: "stale", footprint: 999)])
+
+        let event = analyzer.ingest(
+            snapshot: snapshot(at: origin.addingTimeInterval(600), pressure: .critical),
+            groups: [group(name: "current", footprint: 300)]
+        ).event
+        #expect(event?.footprintGrowthBytes == 100)
+    }
+
+    @Test func staleNormalCannotResetSustainedWarning() {
+        var analyzer = PressureAnalyzer()
+        let origin = Date(timeIntervalSince1970: 1_000)
+
+        _ = analyzer.ingest(snapshot: snapshot(at: origin, pressure: .warning), groups: [])
+        _ = analyzer.ingest(snapshot: snapshot(at: origin.addingTimeInterval(-1), pressure: .normal), groups: [])
+
+        let decision = analyzer.ingest(
+            snapshot: snapshot(at: origin.addingTimeInterval(60), pressure: .warning),
+            groups: []
+        )
+        #expect(decision.event?.level == .warning)
+    }
+
+    @Test func staleCriticalDoesNotEmitEvent() {
+        var analyzer = PressureAnalyzer()
+        let origin = Date(timeIntervalSince1970: 1_000)
+
+        _ = analyzer.ingest(snapshot: snapshot(at: origin, pressure: .normal), groups: [])
+        let decision = analyzer.ingest(
+            snapshot: snapshot(at: origin.addingTimeInterval(-1), pressure: .critical),
+            groups: []
+        )
+        #expect(decision.event == nil)
+    }
+
     private func snapshot(at timestamp: Date, pressure: MemoryPressureLevel) -> SystemMemorySnapshot {
         SystemMemorySnapshot(
             timestamp: timestamp,
