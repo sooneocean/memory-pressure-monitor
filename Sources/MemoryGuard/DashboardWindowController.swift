@@ -3,17 +3,25 @@ import MemoryGuardCore
 
 @MainActor
 final class DashboardWindowController: NSWindowController, NSWindowDelegate {
+    private enum ViewIdentifier {
+        static let wiredSummary = NSUserInterfaceItemIdentifier("dashboard.summary.wired")
+        static let processPane = NSUserInterfaceItemIdentifier("dashboard.pane.process")
+        static let eventPane = NSUserInterfaceItemIdentifier("dashboard.pane.events")
+    }
+
     var onVisibilityChange: ((Bool) -> Void)?
     var onRequestTermination: ((TerminationTarget, NSWindow?) -> Void)?
 
     private let pressureValue = NSTextField(labelWithString: "尚無資料")
     private let activeValue = NSTextField(labelWithString: "—")
+    private let wiredValue = NSTextField(labelWithString: "—")
     private let compressedValue = NSTextField(labelWithString: "—")
     private let swapValue = NSTextField(labelWithString: "—")
     private let freshnessValue = NSTextField(labelWithString: "資料可能已過期")
     private let chart = TrendChartView()
     private let outlineController = ProcessOutlineViewController()
     private let eventText = NSTextView()
+    private var isVisible = false
 
     init() {
         let window = NSWindow(
@@ -37,7 +45,7 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate {
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-        onVisibilityChange?(true)
+        publishVisibility(true)
     }
 
     func update(_ presentation: MonitorPresentation) {
@@ -45,6 +53,7 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate {
         pressureValue.stringValue = "壓力：\(state.pressureLabel)"
         pressureValue.textColor = colour(for: state.pressureColor)
         activeValue.stringValue = "活躍 \(state.activeText)"
+        wiredValue.stringValue = "有線 \(state.wiredText)"
         compressedValue.stringValue = "壓縮 \(state.compressedText)"
         swapValue.stringValue = "交換 \(state.swapText)"
         freshnessValue.stringValue = state.freshnessText
@@ -54,7 +63,23 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
-        onVisibilityChange?(false)
+        publishVisibility(false)
+    }
+
+    func windowDidMiniaturize(_ notification: Notification) {
+        publishVisibility(false)
+    }
+
+    func windowDidDeminiaturize(_ notification: Notification) {
+        publishVisibility(true)
+    }
+
+    func windowDidBecomeVisible(_ notification: Notification) {
+        publishVisibility(true)
+    }
+
+    func windowDidChangeOcclusionState(_ notification: Notification) {
+        publishVisibility(window?.occlusionState.contains(.visible) == true)
     }
 
     private func buildInterface(in window: NSWindow) {
@@ -64,7 +89,8 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate {
 
         pressureValue.font = .systemFont(ofSize: 20, weight: .bold)
         freshnessValue.textColor = .secondaryLabelColor
-        let cards = NSStackView(views: [pressureValue, activeValue, compressedValue, swapValue])
+        wiredValue.identifier = ViewIdentifier.wiredSummary
+        let cards = NSStackView(views: [pressureValue, activeValue, wiredValue, compressedValue, swapValue])
         cards.orientation = .horizontal
         cards.distribution = .fillEqually
         cards.spacing = 10
@@ -83,11 +109,12 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate {
         processHeader.spacing = 10
 
         let processPane = NSStackView(views: [processHeader, outlineController.view])
+        processPane.identifier = ViewIdentifier.processPane
         processPane.orientation = .vertical
-        processPane.alignment = .leading
+        processPane.alignment = .width
         processPane.spacing = 6
         outlineController.view.translatesAutoresizingMaskIntoConstraints = false
-        outlineController.view.widthAnchor.constraint(greaterThanOrEqualToConstant: 440).isActive = true
+        outlineController.view.heightAnchor.constraint(greaterThanOrEqualToConstant: 120).isActive = true
 
         let eventTitle = NSTextField(labelWithString: "壓力事件")
         eventTitle.font = .systemFont(ofSize: 14, weight: .semibold)
@@ -99,17 +126,20 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate {
         eventScroll.documentView = eventText
         eventScroll.hasVerticalScroller = true
         eventScroll.translatesAutoresizingMaskIntoConstraints = false
-        eventScroll.widthAnchor.constraint(greaterThanOrEqualToConstant: 260).isActive = true
+        eventScroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 120).isActive = true
         let eventPane = NSStackView(views: [eventTitle, eventScroll])
+        eventPane.identifier = ViewIdentifier.eventPane
         eventPane.orientation = .vertical
-        eventPane.alignment = .leading
+        eventPane.alignment = .width
         eventPane.spacing = 6
 
-        let lower = NSStackView(views: [processPane, eventPane])
-        lower.orientation = .horizontal
-        lower.distribution = .fillEqually
-        lower.spacing = 16
+        let lower = NSSplitView()
+        lower.isVertical = true
+        lower.dividerStyle = .thin
+        lower.addArrangedSubview(processPane)
+        lower.addArrangedSubview(eventPane)
         lower.translatesAutoresizingMaskIntoConstraints = false
+        lower.setContentHuggingPriority(.defaultLow, for: .vertical)
 
         let stack = NSStackView(views: [cards, freshnessValue, trendTitle, chart, lower])
         stack.orientation = .vertical
@@ -125,6 +155,8 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate {
             cards.widthAnchor.constraint(equalTo: stack.widthAnchor),
             chart.widthAnchor.constraint(equalTo: stack.widthAnchor),
             lower.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            processPane.widthAnchor.constraint(greaterThanOrEqualToConstant: 260),
+            eventPane.widthAnchor.constraint(greaterThanOrEqualToConstant: 220),
         ])
     }
 
@@ -161,5 +193,13 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate {
         case .critical: return .systemRed
         case .unknown: return .secondaryLabelColor
         }
+    }
+
+    private func publishVisibility(_ visible: Bool) {
+        guard visible != isVisible else {
+            return
+        }
+        isVisible = visible
+        onVisibilityChange?(visible)
     }
 }

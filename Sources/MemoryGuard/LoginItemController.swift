@@ -7,51 +7,87 @@ struct LoginItemStatus: Equatable {
     let message: String
 }
 
+protocol LoginItemService: AnyObject {
+    var status: SMAppService.Status { get }
+    func register() throws
+    func unregister() throws
+}
+
+final class MainAppLoginItemService: LoginItemService {
+    private let service: SMAppService
+
+    init(service: SMAppService = .mainApp) {
+        self.service = service
+    }
+
+    var status: SMAppService.Status {
+        service.status
+    }
+
+    func register() throws {
+        try service.register()
+    }
+
+    func unregister() throws {
+        try service.unregister()
+    }
+}
+
 @MainActor
 final class LoginItemController {
     var onStatusChange: ((LoginItemStatus) -> Void)?
     private(set) var status: LoginItemStatus
+    private let service: LoginItemService
 
-    init() {
-        status = Self.statusForCurrentService()
+    init(service: LoginItemService = MainAppLoginItemService()) {
+        self.service = service
+        status = Self.status(for: service.status)
     }
 
     /// This only reads state. Registering and unregistering are reserved for a
     /// direct user toggle in `setEnabled(_:)`.
     func refreshStatus() {
-        publish(Self.statusForCurrentService())
+        publish(Self.status(for: service.status))
     }
 
     func setEnabled(_ enabled: Bool) {
         do {
             if enabled {
-                try SMAppService.mainApp.register()
+                try service.register()
             } else {
-                try SMAppService.mainApp.unregister()
+                try service.unregister()
             }
             refreshStatus()
         } catch {
-            publish(LoginItemStatus(
-                isEnabled: false,
-                requiresApproval: false,
-                message: "登入啟動設定失敗：\(error.localizedDescription)"
-            ))
+            publish(Self.status(for: service.status, error: error))
         }
     }
 
-    private static func statusForCurrentService() -> LoginItemStatus {
-        switch SMAppService.mainApp.status {
+    private static func status(
+        for serviceStatus: SMAppService.Status,
+        error: Error? = nil
+    ) -> LoginItemStatus {
+        let status: LoginItemStatus
+        switch serviceStatus {
         case .enabled:
-            return LoginItemStatus(isEnabled: true, requiresApproval: false, message: "登入時啟動：已開啟")
+            status = LoginItemStatus(isEnabled: true, requiresApproval: false, message: "登入時啟動：已開啟")
         case .requiresApproval:
-            return LoginItemStatus(isEnabled: false, requiresApproval: true, message: "登入時啟動：等待系統核准")
+            status = LoginItemStatus(isEnabled: false, requiresApproval: true, message: "登入時啟動：等待系統核准")
         case .notRegistered:
-            return LoginItemStatus(isEnabled: false, requiresApproval: false, message: "登入時啟動：未開啟")
+            status = LoginItemStatus(isEnabled: false, requiresApproval: false, message: "登入時啟動：未開啟")
         case .notFound:
-            return LoginItemStatus(isEnabled: false, requiresApproval: false, message: "登入時啟動：找不到 App 服務")
+            status = LoginItemStatus(isEnabled: false, requiresApproval: false, message: "登入時啟動：找不到 App 服務")
         @unknown default:
-            return LoginItemStatus(isEnabled: false, requiresApproval: false, message: "登入時啟動：狀態未知")
+            status = LoginItemStatus(isEnabled: false, requiresApproval: false, message: "登入時啟動：狀態未知")
         }
+        guard let error else {
+            return status
+        }
+        return LoginItemStatus(
+            isEnabled: status.isEnabled,
+            requiresApproval: status.requiresApproval,
+            message: "\(status.message) · 登入啟動設定失敗：\(error.localizedDescription)"
+        )
     }
 
     private func publish(_ status: LoginItemStatus) {

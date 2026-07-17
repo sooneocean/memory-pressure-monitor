@@ -50,6 +50,8 @@ final class NotificationController {
     private let adapter: NotificationScheduling
     private let defaults: UserDefaults
     private(set) var status: NotificationStatus
+    private var desiredEnabled: Bool
+    private var operationGeneration = 0
 
     init(
         adapter: NotificationScheduling = UserNotificationAdapter(),
@@ -62,13 +64,17 @@ final class NotificationController {
             isEnabled: enabled,
             message: enabled ? "通知已開啟" : "通知未開啟"
         )
+        desiredEnabled = enabled
     }
 
     /// Permission is requested solely on the off-to-on transition.
     func setEnabled(_ enabled: Bool) async {
-        guard enabled != status.isEnabled else {
+        guard enabled != desiredEnabled else {
             return
         }
+        desiredEnabled = enabled
+        operationGeneration += 1
+        let generation = operationGeneration
         guard enabled else {
             defaults.set(false, forKey: Key.isEnabled)
             publish(NotificationStatus(isEnabled: false, message: "通知未開啟"))
@@ -77,7 +83,11 @@ final class NotificationController {
 
         publish(NotificationStatus(isEnabled: false, message: "正在申請通知權限…"))
         do {
-            guard try await adapter.requestAuthorization() else {
+            let granted = try await adapter.requestAuthorization()
+            guard generation == operationGeneration, desiredEnabled else {
+                return
+            }
+            guard granted else {
                 defaults.set(false, forKey: Key.isEnabled)
                 publish(NotificationStatus(isEnabled: false, message: "通知權限遭拒，未開啟通知"))
                 return
@@ -85,6 +95,9 @@ final class NotificationController {
             defaults.set(true, forKey: Key.isEnabled)
             publish(NotificationStatus(isEnabled: true, message: "通知已開啟"))
         } catch {
+            guard generation == operationGeneration, desiredEnabled else {
+                return
+            }
             defaults.set(false, forKey: Key.isEnabled)
             publish(NotificationStatus(
                 isEnabled: false,

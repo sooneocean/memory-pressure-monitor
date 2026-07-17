@@ -12,6 +12,10 @@ let package = Package(
         .target(name: "MemoryGuardCore"),
         .executableTarget(name: "MemoryGuard", dependencies: ["MemoryGuardCore"]),
         .testTarget(name: "MemoryGuardCoreTests", dependencies: ["MemoryGuardCore"]),
+        .testTarget(
+            name: "MemoryGuardAppTests",
+            dependencies: ["MemoryGuard", "MemoryGuardCore"]
+        ),
     ],
     swiftLanguageModes: [.v5]
 )
