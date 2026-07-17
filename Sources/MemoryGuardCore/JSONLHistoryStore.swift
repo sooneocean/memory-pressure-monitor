@@ -27,6 +27,7 @@ public struct JSONLHistoryStore {
 
         try lock(fileDescriptor)
         defer { _ = flock(fileDescriptor, LOCK_UN) }
+        try appendLineBoundaryIfNeeded(fileDescriptor)
         try writeAll(data, to: fileDescriptor)
     }
 
@@ -82,7 +83,7 @@ public struct JSONLHistoryStore {
         while true {
             let fileDescriptor = Darwin.open(
                 path,
-                O_CREAT | O_WRONLY | O_APPEND | O_CLOEXEC,
+                O_CREAT | O_RDWR | O_APPEND | O_CLOEXEC | O_NOFOLLOW,
                 mode_t(S_IRUSR | S_IWUSR)
             )
             if fileDescriptor >= 0 {
@@ -91,6 +92,46 @@ public struct JSONLHistoryStore {
             let code = errno
             guard code == EINTR else {
                 throw POSIXFailure(operation: "open", errno: code)
+            }
+        }
+    }
+
+    private func appendLineBoundaryIfNeeded(_ fileDescriptor: Int32) throws {
+        let endOffset = try seek(fileDescriptor, offset: 0, from: SEEK_END)
+        guard endOffset > 0 else {
+            return
+        }
+
+        _ = try seek(fileDescriptor, offset: -1, from: SEEK_END)
+        var finalByte: UInt8 = 0
+        while true {
+            let count = Darwin.read(fileDescriptor, &finalByte, 1)
+            if count == 1 {
+                break
+            }
+            if count == 0 {
+                throw POSIXFailure(operation: "read", errno: EIO)
+            }
+            let code = errno
+            guard code == EINTR else {
+                throw POSIXFailure(operation: "read", errno: code)
+            }
+        }
+
+        if finalByte != 0x0A {
+            try writeAll(Data([0x0A]), to: fileDescriptor)
+        }
+    }
+
+    private func seek(_ fileDescriptor: Int32, offset: off_t, from whence: Int32) throws -> off_t {
+        while true {
+            let result = Darwin.lseek(fileDescriptor, offset, whence)
+            if result >= 0 {
+                return result
+            }
+            let code = errno
+            guard code == EINTR else {
+                throw POSIXFailure(operation: "lseek", errno: code)
             }
         }
     }

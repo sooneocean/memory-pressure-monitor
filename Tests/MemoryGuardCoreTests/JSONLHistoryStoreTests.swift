@@ -90,6 +90,45 @@ struct JSONLHistoryStoreTests {
         #expect(FileManager.default.fileExists(atPath: directory.appendingPathComponent("1970-01-11.jsonl").path) == false)
     }
 
+    @Test func appendSeparatesValidRecordFromPartialTail() throws {
+        let directory = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let date = Date(timeIntervalSince1970: 1_000_000)
+        let file = directory.appendingPathComponent("1970-01-12.jsonl")
+        try Data(#"{"kind":"point""#.utf8).write(to: file)
+        let record = HistoryRecord.point(point(at: date))
+        let store = JSONLHistoryStore(directory: directory, calendar: utcCalendar)
+
+        try store.append(record)
+
+        #expect(try store.load(since: date) == [record])
+    }
+
+    @Test func appendRejectsSymlinkWithoutChangingExternalTarget() throws {
+        let directory = try makeTemporaryDirectory()
+        let externalDirectory = try makeTemporaryDirectory()
+        defer {
+            try? FileManager.default.removeItem(at: directory)
+            try? FileManager.default.removeItem(at: externalDirectory)
+        }
+        let target = externalDirectory.appendingPathComponent("external.jsonl")
+        let original = Data("external target\n".utf8)
+        try original.write(to: target)
+        let symlink = directory.appendingPathComponent("1970-01-12.jsonl")
+        try FileManager.default.createSymbolicLink(atPath: symlink.path, withDestinationPath: target.path)
+        let store = JSONLHistoryStore(directory: directory, calendar: utcCalendar)
+        var didThrow = false
+
+        do {
+            try store.append(.point(point(at: Date(timeIntervalSince1970: 1_000_000))))
+        } catch {
+            didThrow = true
+        }
+
+        #expect(didThrow)
+        #expect(try Data(contentsOf: target) == original)
+    }
+
     private var utcCalendar: Calendar {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(secondsFromGMT: 0)!
