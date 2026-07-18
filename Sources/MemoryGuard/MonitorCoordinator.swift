@@ -35,30 +35,40 @@ struct TerminationValidation: Sendable {
     }
 }
 
-private struct WorkerResult: Sendable {
+struct WorkerResult: Sendable {
     let presentation: MonitorPresentation
     let newEvent: PressureEvent?
 }
 
-private actor MonitorWorker {
-    private let systemSampler: LiveSystemMemorySampler
-    private let processSampler: LiveProcessSampler
-    private let historyStore: JSONLHistoryStore
+actor MonitorWorker {
+    private enum HistoryOperation {
+        case load
+        case append
+        case prune
+    }
+
+    private let systemSampler: any SystemMemorySampling
+    private let processSampler: any ProcessSampling
+    private let historyStore: any HistoryStoring
     private var analyzer = PressureAnalyzer()
     private var growthTracker = GroupGrowthTracker()
     private var historyDeduplicator = WallClockMinuteDeduplicator()
+    private var historyPruneGate = WallClockDailyGate()
     private var systemSnapshot = LastValidValue<SystemMemorySnapshot>()
     private var processes = LastValidValue<[ProcessSample]>()
     private var groups = LastValidValue<[ProcessGroup]>()
     private var growthByGroup: [ProcessGroupIdentity: GroupGrowth] = [:]
     private var historyPoints: [HistoryPoint] = []
     private var pressureEvents: [PressureEvent] = []
-    private var historyError: String?
+    private var historyError: (
+        operation: HistoryOperation,
+        message: String
+    )?
 
     init(
-        systemSampler: LiveSystemMemorySampler = LiveSystemMemorySampler(),
-        processSampler: LiveProcessSampler = LiveProcessSampler(),
-        historyStore: JSONLHistoryStore = JSONLHistoryStore()
+        systemSampler: any SystemMemorySampling = LiveSystemMemorySampler(),
+        processSampler: any ProcessSampling = LiveProcessSampler(),
+        historyStore: any HistoryStoring = JSONLHistoryStore()
     ) {
         self.systemSampler = systemSampler
         self.processSampler = processSampler
@@ -69,6 +79,7 @@ private actor MonitorWorker {
         let historyCutoff = now.addingTimeInterval(-24 * 60 * 60)
         do {
             let records = try historyStore.load(since: historyCutoff)
+                .filter { $0.timestamp <= now }
             historyPoints = records.compactMap {
                 if case let .point(point) = $0 {
                     return point
@@ -81,11 +92,19 @@ private actor MonitorWorker {
                 }
                 return nil
             }
-            try historyStore.prune(before: now.addingTimeInterval(-48 * 60 * 60))
-            historyError = nil
+            historyDeduplicator = WallClockMinuteDeduplicator(
+                seedTimestamp: historyPoints.map(\.timestamp).max(),
+                now: now
+            )
+            analyzer.restoreCooldown(from: pressureEvents, at: now)
+            clearHistoryError(for: .load)
         } catch {
-            historyError = "無法讀取歷史資料：\(error.localizedDescription)"
+            historyError = (
+                .load,
+                "無法讀取歷史資料：\(error.localizedDescription)"
+            )
         }
+        pruneHistoryIfNeeded(at: now)
         return result()
     }
 
@@ -116,6 +135,7 @@ private actor MonitorWorker {
             appendHistory(.event(event))
         }
         trimHistory(relativeTo: snapshot.timestamp)
+        pruneHistoryIfNeeded(at: snapshot.timestamp)
         return result(newEvent: decision.event)
     }
 
@@ -236,10 +256,37 @@ private actor MonitorWorker {
     private func appendHistory(_ record: HistoryRecord) {
         do {
             try historyStore.append(record)
-            historyError = nil
+            clearHistoryError(for: .append)
         } catch {
-            historyError = "無法寫入歷史資料：\(error.localizedDescription)"
+            historyError = (
+                .append,
+                "無法寫入歷史資料：\(error.localizedDescription)"
+            )
         }
+    }
+
+    private func pruneHistoryIfNeeded(at timestamp: Date) {
+        guard historyPruneGate.shouldRun(at: timestamp) else {
+            return
+        }
+        do {
+            try historyStore.prune(
+                before: timestamp.addingTimeInterval(-48 * 60 * 60)
+            )
+            clearHistoryError(for: .prune)
+        } catch {
+            historyError = (
+                .prune,
+                "無法清理歷史資料：\(error.localizedDescription)"
+            )
+        }
+    }
+
+    private func clearHistoryError(for operation: HistoryOperation) {
+        guard historyError?.operation == operation else {
+            return
+        }
+        historyError = nil
     }
 
     private func trimHistory(relativeTo timestamp: Date) {
@@ -262,7 +309,7 @@ private actor MonitorWorker {
             viewState = AppViewState(
                 pressureLabel: viewState.pressureLabel,
                 pressureColor: viewState.pressureColor,
-                freshnessText: "\(viewState.freshnessText) · \(historyError)",
+                freshnessText: "\(viewState.freshnessText) · \(historyError.message)",
                 activeText: viewState.activeText,
                 wiredText: viewState.wiredText,
                 compressedText: viewState.compressedText,

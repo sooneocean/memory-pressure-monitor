@@ -27,6 +27,22 @@ public struct WallClockMinuteDeduplicator: Sendable {
         self.calendar = calendar
     }
 
+    public init(
+        seedTimestamp: Date?,
+        now: Date,
+        calendar: Calendar = .current
+    ) {
+        self.calendar = calendar
+        guard let seedTimestamp, seedTimestamp <= now else {
+            lastRecordedMinute = nil
+            return
+        }
+        lastRecordedMinute = calendar.dateInterval(
+            of: .minute,
+            for: seedTimestamp
+        )?.start
+    }
+
     public mutating func shouldRecord(at timestamp: Date) -> Bool {
         guard let minute = calendar.dateInterval(of: .minute, for: timestamp)?.start else {
             return false
@@ -35,6 +51,26 @@ public struct WallClockMinuteDeduplicator: Sendable {
             return false
         }
         lastRecordedMinute = minute
+        return true
+    }
+}
+
+public struct WallClockDailyGate: Sendable {
+    private let calendar: Calendar
+    private var lastRunDay: Date?
+
+    public init(calendar: Calendar = .current) {
+        self.calendar = calendar
+    }
+
+    public mutating func shouldRun(at timestamp: Date) -> Bool {
+        guard let day = calendar.dateInterval(of: .day, for: timestamp)?.start else {
+            return false
+        }
+        guard lastRunDay.map({ day > $0 }) ?? true else {
+            return false
+        }
+        lastRunDay = day
         return true
     }
 }

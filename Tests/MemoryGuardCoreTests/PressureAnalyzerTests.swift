@@ -31,6 +31,129 @@ struct PressureAnalyzerTests {
         #expect(decision.event == nil)
     }
 
+    @Test func restoredCriticalCooldownSuppressesOneSecondAndPermitsFifteenMinutes() {
+        let origin = Date(timeIntervalSince1970: 1_000)
+        var analyzer = PressureAnalyzer()
+        analyzer.restoreCooldown(
+            from: [event(at: origin, level: .critical)],
+            at: origin
+        )
+
+        let suppressed = analyzer.ingest(
+            snapshot: snapshot(at: origin.addingTimeInterval(1), pressure: .critical),
+            groups: []
+        )
+        let permitted = analyzer.ingest(
+            snapshot: snapshot(at: origin.addingTimeInterval(15 * 60), pressure: .critical),
+            groups: []
+        )
+
+        #expect(suppressed.event == nil)
+        #expect(permitted.event?.level == .critical)
+    }
+
+    @Test func restorationUsesLatestPerLevelAndMostRecentEmittedLevel() {
+        let origin = Date(timeIntervalSince1970: 1_000)
+        var latestPerLevelAnalyzer = PressureAnalyzer()
+        latestPerLevelAnalyzer.restoreCooldown(
+            from: [
+                event(at: origin.addingTimeInterval(600), level: .critical),
+                event(at: origin, level: .critical),
+            ],
+            at: origin.addingTimeInterval(600)
+        )
+
+        let stillCoolingDown = latestPerLevelAnalyzer.ingest(
+            snapshot: snapshot(at: origin.addingTimeInterval(901), pressure: .critical),
+            groups: []
+        )
+        #expect(stillCoolingDown.event == nil)
+
+        var mostRecentLevelAnalyzer = PressureAnalyzer()
+        mostRecentLevelAnalyzer.restoreCooldown(
+            from: [
+                event(at: origin.addingTimeInterval(600), level: .critical),
+                event(at: origin.addingTimeInterval(700), level: .warning),
+            ],
+            at: origin.addingTimeInterval(700)
+        )
+        let escalation = mostRecentLevelAnalyzer.ingest(
+            snapshot: snapshot(at: origin.addingTimeInterval(701), pressure: .critical),
+            groups: []
+        )
+        #expect(escalation.event?.level == .critical)
+    }
+
+    @Test func restorationIgnoresFutureEventsAndDoesNotRestoreWarningDurationOrBaseline() {
+        let origin = Date(timeIntervalSince1970: 1_000)
+        var analyzer = PressureAnalyzer()
+        analyzer.restoreCooldown(
+            from: [
+                event(at: origin.addingTimeInterval(60), level: .critical),
+                event(at: origin, level: .warning, footprintGrowthBytes: 999),
+            ],
+            at: origin
+        )
+
+        let immediateCritical = analyzer.ingest(
+            snapshot: snapshot(at: origin.addingTimeInterval(1), pressure: .critical),
+            groups: [group(name: "current", footprint: 100)]
+        )
+
+        #expect(immediateCritical.event?.level == .critical)
+        #expect(immediateCritical.event?.footprintGrowthBytes == nil)
+
+        var warningAnalyzer = PressureAnalyzer()
+        warningAnalyzer.restoreCooldown(
+            from: [event(at: origin, level: .warning)],
+            at: origin
+        )
+        let immediateWarning = warningAnalyzer.ingest(
+            snapshot: snapshot(at: origin.addingTimeInterval(61), pressure: .warning),
+            groups: []
+        )
+        #expect(immediateWarning.event == nil)
+    }
+
+    @Test func restorationClearsExistingWarningDurationAndFootprintBaseline() {
+        let origin = Date(timeIntervalSince1970: 1_000)
+        var analyzer = PressureAnalyzer()
+        _ = analyzer.ingest(
+            snapshot: snapshot(at: origin, pressure: .normal),
+            groups: [group(name: "baseline", footprint: 100)]
+        )
+        _ = analyzer.ingest(
+            snapshot: snapshot(
+                at: origin.addingTimeInterval(240),
+                pressure: .warning
+            ),
+            groups: [group(name: "warning", footprint: 150)]
+        )
+
+        analyzer.restoreCooldown(
+            from: [],
+            at: origin.addingTimeInterval(300)
+        )
+
+        let restartedWarning = analyzer.ingest(
+            snapshot: snapshot(
+                at: origin.addingTimeInterval(300),
+                pressure: .warning
+            ),
+            groups: [group(name: "restarted", footprint: 200)]
+        )
+        let critical = analyzer.ingest(
+            snapshot: snapshot(
+                at: origin.addingTimeInterval(301),
+                pressure: .critical
+            ),
+            groups: [group(name: "current", footprint: 300)]
+        )
+
+        #expect(restartedWarning.event == nil)
+        #expect(critical.event?.footprintGrowthBytes == nil)
+    }
+
     @Test func criticalEmitsImmediatelyAndEscalationBypassesCooldown() {
         var analyzer = PressureAnalyzer()
         let origin = Date(timeIntervalSince1970: 1_000)
@@ -161,6 +284,23 @@ struct PressureAnalyzerTests {
             processes: [],
             knownFootprintBytes: footprint,
             unavailableFootprintCount: 0
+        )
+    }
+
+    private func event(
+        at timestamp: Date,
+        level: MemoryPressureLevel,
+        footprintGrowthBytes: Int64? = nil
+    ) -> PressureEvent {
+        PressureEvent(
+            timestamp: timestamp,
+            level: level,
+            topGroups: [],
+            footprintGrowthBytes: footprintGrowthBytes,
+            activeBytes: 0,
+            wiredBytes: 0,
+            compressedBytes: 0,
+            swapUsedBytes: 0
         )
     }
 }

@@ -1,7 +1,7 @@
 import Foundation
 import Darwin
 
-public struct JSONLHistoryStore {
+public struct JSONLHistoryStore: HistoryStoring {
     private let directory: URL
     private let calendar: Calendar
 

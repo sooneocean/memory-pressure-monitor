@@ -13,6 +13,30 @@ public struct PressureAnalyzer: Sendable {
 
     public init() {}
 
+    public mutating func restoreCooldown(
+        from events: [PressureEvent],
+        at now: Date
+    ) {
+        warningStartedAt = nil
+        lastAcceptedTimestamp = nil
+        footprintHistory.removeAll()
+
+        var latestByLevel: [MemoryPressureLevel: Date] = [:]
+        var mostRecentEvent: PressureEvent?
+
+        for event in events where event.timestamp <= now {
+            if latestByLevel[event.level].map({ event.timestamp > $0 }) ?? true {
+                latestByLevel[event.level] = event.timestamp
+            }
+            if mostRecentEvent.map({ event.timestamp >= $0.timestamp }) ?? true {
+                mostRecentEvent = event
+            }
+        }
+
+        lastEventAt = latestByLevel
+        lastEmittedLevel = mostRecentEvent?.level
+    }
+
     public mutating func ingest(
         snapshot: SystemMemorySnapshot,
         groups: [ProcessGroup]
