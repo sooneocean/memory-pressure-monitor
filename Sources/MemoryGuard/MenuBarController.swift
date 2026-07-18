@@ -12,7 +12,11 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
     private let statusItem: NSStatusItem
     private let popover = NSPopover()
     private let popoverViewController = PopoverViewController()
-    private var notificationStatus = NotificationStatus(isEnabled: false, message: "通知未開啟")
+    private var notificationStatus = NotificationStatus(
+        isEnabled: false,
+        isDesiredEnabled: false,
+        message: "通知未開啟"
+    )
     private var loginItemStatus = LoginItemStatus(isEnabled: false, requiresApproval: false, message: "登入時啟動：未開啟")
 
     override init() {

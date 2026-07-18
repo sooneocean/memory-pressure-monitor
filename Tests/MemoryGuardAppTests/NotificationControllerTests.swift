@@ -1,10 +1,70 @@
 import Foundation
+import AppKit
 import MemoryGuardCore
 import Testing
 @testable import MemoryGuard
 
 @MainActor
 struct NotificationControllerTests {
+    @Test func pendingPopoverCheckboxCanCancelBeforeLateGrant() async throws {
+        let adapter = ControlledNotificationAdapter()
+        let defaults = makeDefaults()
+        let controller = NotificationController(adapter: adapter, defaults: defaults)
+        let popover = boundPopover(to: controller)
+        let checkbox = try #require(notificationCheckbox(in: popover.view))
+
+        checkbox.performClick(nil)
+        await adapter.waitForAuthorizationRequest(count: 1)
+
+        #expect(controller.status.isEnabled == false)
+        #expect(controller.status.isDesiredEnabled == true)
+        #expect(checkbox.state == .on)
+
+        checkbox.performClick(nil)
+        await settle()
+
+        #expect(controller.status.isEnabled == false)
+        #expect(controller.status.isDesiredEnabled == false)
+        #expect(defaults.bool(forKey: "notificationsEnabled") == false)
+        #expect(checkbox.state == .off)
+        #expect(await adapter.authorizationRequestCount() == 1)
+
+        await adapter.resolveAuthorization(with: .success(true))
+        await settle()
+
+        #expect(controller.status.isEnabled == false)
+        #expect(controller.status.isDesiredEnabled == false)
+        #expect(defaults.bool(forKey: "notificationsEnabled") == false)
+        #expect(checkbox.state == .off)
+    }
+
+    @Test func pendingPopoverCheckboxCanCancelBeforeLateAuthorizationError() async throws {
+        let adapter = ControlledNotificationAdapter()
+        let defaults = makeDefaults()
+        let controller = NotificationController(adapter: adapter, defaults: defaults)
+        let popover = boundPopover(to: controller)
+        let checkbox = try #require(notificationCheckbox(in: popover.view))
+
+        checkbox.performClick(nil)
+        await adapter.waitForAuthorizationRequest(count: 1)
+
+        #expect(controller.status.isEnabled == false)
+        #expect(controller.status.isDesiredEnabled == true)
+        #expect(checkbox.state == .on)
+
+        checkbox.performClick(nil)
+        await settle()
+        await adapter.resolveAuthorization(with: .failure(FakeError.denied))
+        await settle()
+
+        #expect(controller.status.isEnabled == false)
+        #expect(controller.status.isDesiredEnabled == false)
+        #expect(controller.status.message == "通知未開啟")
+        #expect(defaults.bool(forKey: "notificationsEnabled") == false)
+        #expect(checkbox.state == .off)
+        #expect(await adapter.authorizationRequestCount() == 1)
+    }
+
     @Test func grantedSupersededAuthorizationCannotOverwriteNewerDisabledState() async {
         let adapter = ControlledNotificationAdapter()
         let defaults = makeDefaults()
@@ -48,6 +108,7 @@ struct NotificationControllerTests {
         await enableTask.value
 
         #expect(controller.status.isEnabled == false)
+        #expect(controller.status.isDesiredEnabled == false)
         #expect(defaults.bool(forKey: "notificationsEnabled") == false)
 
         let retryTask = Task { await controller.setEnabled(true) }
@@ -55,6 +116,8 @@ struct NotificationControllerTests {
         #expect(await adapter.authorizationRequestCount() == 2)
         await adapter.resolveAuthorization(with: .success(true))
         await retryTask.value
+        #expect(controller.status.isEnabled == true)
+        #expect(controller.status.isDesiredEnabled == true)
     }
 
     @Test func failedAuthorizationResetsDesiredStateSoRetryRequestsAuthorizationAgain() async {
@@ -68,6 +131,7 @@ struct NotificationControllerTests {
         await enableTask.value
 
         #expect(controller.status.isEnabled == false)
+        #expect(controller.status.isDesiredEnabled == false)
         #expect(defaults.bool(forKey: "notificationsEnabled") == false)
 
         let retryTask = Task { await controller.setEnabled(true) }
@@ -75,6 +139,8 @@ struct NotificationControllerTests {
         #expect(await adapter.authorizationRequestCount() == 2)
         await adapter.resolveAuthorization(with: .success(true))
         await retryTask.value
+        #expect(controller.status.isEnabled == true)
+        #expect(controller.status.isDesiredEnabled == true)
     }
 
     @Test func deliveryFailureResetsDesiredStateSoRetryRequestsAuthorizationAgain() async {
@@ -89,6 +155,7 @@ struct NotificationControllerTests {
         await settle()
 
         #expect(controller.status.isEnabled == false)
+        #expect(controller.status.isDesiredEnabled == false)
         #expect(defaults.bool(forKey: "notificationsEnabled") == false)
 
         let retryTask = Task { await controller.setEnabled(true) }
@@ -96,6 +163,8 @@ struct NotificationControllerTests {
         #expect(await adapter.authorizationRequestCount() == 2)
         await adapter.resolveAuthorization(with: .success(true))
         await retryTask.value
+        #expect(controller.status.isEnabled == true)
+        #expect(controller.status.isDesiredEnabled == true)
     }
 
     @Test func lateDeliveryFailureCannotOverwriteNewerEnabledGeneration() async {
@@ -112,6 +181,7 @@ struct NotificationControllerTests {
         await settle()
 
         #expect(controller.status.isEnabled == true)
+        #expect(controller.status.isDesiredEnabled == true)
         #expect(controller.status.message == "通知已開啟")
         #expect(defaults.bool(forKey: "notificationsEnabled") == true)
     }
@@ -132,6 +202,46 @@ struct NotificationControllerTests {
         await adapter.waitForAuthorizationRequest(count: requestNumber)
         await adapter.resolveAuthorization(with: .success(true))
         await enableTask.value
+    }
+
+    private func boundPopover(
+        to controller: NotificationController
+    ) -> PopoverViewController {
+        let popover = PopoverViewController()
+        _ = popover.view
+        let loginStatus = LoginItemStatus(
+            isEnabled: false,
+            requiresApproval: false,
+            message: "登入時啟動：未開啟"
+        )
+        popover.update(
+            notificationStatus: controller.status,
+            loginItemStatus: loginStatus
+        )
+        controller.onStatusChange = { status in
+            popover.update(
+                notificationStatus: status,
+                loginItemStatus: loginStatus
+            )
+        }
+        popover.onNotificationToggle = { enabled in
+            Task { await controller.setEnabled(enabled) }
+        }
+        return popover
+    }
+
+    private func notificationCheckbox(in root: NSView) -> NSButton? {
+        if let button = root as? NSButton,
+           button.identifier?.rawValue == "popover.toggle.notifications"
+        {
+            return button
+        }
+        for subview in root.subviews {
+            if let button = notificationCheckbox(in: subview) {
+                return button
+            }
+        }
+        return nil
     }
 
     private func event() -> PressureEvent {

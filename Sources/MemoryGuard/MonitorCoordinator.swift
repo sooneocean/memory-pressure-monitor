@@ -71,7 +71,34 @@ struct WorkerResult: Sendable {
     let newEvent: PressureEvent?
 }
 
-actor MonitorWorker {
+protocol MonitorWorking: Sendable {
+    func bootstrap(at now: Date) async -> WorkerResult
+    func sampleSystem(at timestamp: Date) async -> WorkerResult
+    func sampleProcesses(
+        applications: [ApplicationIdentity],
+        at timestamp: Date
+    ) async -> WorkerResult
+    func validateTermination(
+        target: TerminationTarget,
+        currentPID: Int32,
+        currentUID: UInt32
+    ) async -> TerminationValidation?
+    func survivingProcesses(
+        matching identities: [ProcessExecutionIdentity]
+    ) async -> [ProcessSample]?
+}
+
+protocol PresentationYielding: Sendable {
+    func yield() async
+}
+
+struct TaskPresentationYielder: PresentationYielding {
+    func yield() async {
+        await Task.yield()
+    }
+}
+
+actor MonitorWorker: MonitorWorking {
     private enum HistoryOperation: Hashable {
         case load
         case append
@@ -378,20 +405,32 @@ final class MonitorCoordinator {
     var onStateChange: ((MonitorPresentation) -> Void)?
     var onPressureEvent: ((PressureEvent) -> Void)?
 
-    private let worker: MonitorWorker
+    private let worker: any MonitorWorking
+    private let deliveryYielder: any PresentationYielding
     private var systemLoop: Task<Void, Never>?
     private var processLoop: Task<Void, Never>?
     private var deliveryTask: Task<Void, Never>?
-    private var pendingPresentation: MonitorPresentation?
-    private var generation = 0
+    private var pendingPresentation: (
+        token: Int,
+        presentation: MonitorPresentation
+    )?
+    private var lifecycleGeneration = 0
+    private var cadenceGeneration = 0
+    private var deliveryGeneration = 0
+    private var isRunning = false
+    private var bootstrapCompleted = false
     private var dashboardVisible = false
     private var systemRequestInFlight = false
     private var processRequestInFlight = false
 
     private(set) var currentPresentation: MonitorPresentation?
 
-    init() {
-        self.worker = MonitorWorker()
+    init(
+        worker: any MonitorWorking = MonitorWorker(),
+        deliveryYielder: any PresentationYielding = TaskPresentationYielder()
+    ) {
+        self.worker = worker
+        self.deliveryYielder = deliveryYielder
     }
 
     deinit {
@@ -401,29 +440,37 @@ final class MonitorCoordinator {
     }
 
     func start() {
-        generation += 1
-        let currentGeneration = generation
-        systemLoop?.cancel()
-        processLoop?.cancel()
+        lifecycleGeneration += 1
+        cadenceGeneration += 1
+        let currentLifecycle = lifecycleGeneration
+        isRunning = true
+        bootstrapCompleted = false
+        cancelLoops()
+        invalidatePendingDelivery()
         Task { [weak self] in
             guard let self else {
                 return
             }
-            let initial = await worker.bootstrap()
-            guard generation == currentGeneration else {
+            let initial = await worker.bootstrap(at: Date())
+            guard isRunning, lifecycleGeneration == currentLifecycle else {
                 return
             }
+            bootstrapCompleted = true
             enqueue(initial.presentation)
-            startLoops(generation: currentGeneration)
+            startLoops(
+                lifecycle: currentLifecycle,
+                cadence: cadenceGeneration
+            )
         }
     }
 
     func stop() {
-        generation += 1
-        systemLoop?.cancel()
-        processLoop?.cancel()
-        systemLoop = nil
-        processLoop = nil
+        isRunning = false
+        bootstrapCompleted = false
+        lifecycleGeneration += 1
+        cadenceGeneration += 1
+        cancelLoops()
+        invalidatePendingDelivery()
     }
 
     func setDashboardVisible(_ visible: Bool) {
@@ -431,17 +478,23 @@ final class MonitorCoordinator {
             return
         }
         dashboardVisible = visible
-        restartLoops()
+        guard isRunning else {
+            return
+        }
+        restartCadence()
     }
 
     func refreshImmediately() {
-        let currentGeneration = generation
+        guard isRunning else {
+            return
+        }
+        let currentLifecycle = lifecycleGeneration
         Task { [weak self] in
             guard let self else {
                 return
             }
-            await sampleSystem(generation: currentGeneration)
-            await sampleProcesses(generation: currentGeneration)
+            await sampleSystem(lifecycle: currentLifecycle)
+            await sampleProcesses(lifecycle: currentLifecycle)
         }
     }
 
@@ -459,23 +512,39 @@ final class MonitorCoordinator {
         await worker.survivingProcesses(matching: identities)
     }
 
-    private func restartLoops() {
-        generation += 1
-        let currentGeneration = generation
-        systemLoop?.cancel()
-        processLoop?.cancel()
-        startLoops(generation: currentGeneration)
+    private func restartCadence() {
+        cadenceGeneration += 1
+        cancelLoops()
+        invalidatePendingDelivery()
+        guard bootstrapCompleted else {
+            return
+        }
+        startLoops(
+            lifecycle: lifecycleGeneration,
+            cadence: cadenceGeneration
+        )
     }
 
-    private func startLoops(generation currentGeneration: Int) {
+    private func cancelLoops() {
+        systemLoop?.cancel()
+        processLoop?.cancel()
+        systemLoop = nil
+        processLoop = nil
+    }
+
+    private func startLoops(lifecycle: Int, cadence cadenceGeneration: Int) {
         let cadence = MonitoringPolicy.cadence(isDashboardVisible: dashboardVisible)
 
         systemLoop = Task { [weak self] in
             guard let self else {
                 return
             }
-            while !Task.isCancelled {
-                await sampleSystem(generation: currentGeneration)
+            while !Task.isCancelled,
+                  isRunning,
+                  lifecycle == lifecycleGeneration,
+                  cadenceGeneration == self.cadenceGeneration
+            {
+                await sampleSystem(lifecycle: lifecycle)
                 do {
                     try await Task.sleep(
                         nanoseconds: UInt64(cadence.systemInterval * 1_000_000_000)
@@ -490,8 +559,12 @@ final class MonitorCoordinator {
             guard let self else {
                 return
             }
-            while !Task.isCancelled {
-                await sampleProcesses(generation: currentGeneration)
+            while !Task.isCancelled,
+                  isRunning,
+                  lifecycle == lifecycleGeneration,
+                  cadenceGeneration == self.cadenceGeneration
+            {
+                await sampleProcesses(lifecycle: lifecycle)
                 do {
                     try await Task.sleep(
                         nanoseconds: UInt64(cadence.processInterval * 1_000_000_000)
@@ -503,14 +576,17 @@ final class MonitorCoordinator {
         }
     }
 
-    private func sampleSystem(generation requestedGeneration: Int) async {
-        guard requestedGeneration == generation, !systemRequestInFlight else {
+    private func sampleSystem(lifecycle requestedLifecycle: Int) async {
+        guard isRunning,
+              requestedLifecycle == lifecycleGeneration,
+              !systemRequestInFlight
+        else {
             return
         }
         systemRequestInFlight = true
         defer { systemRequestInFlight = false }
-        let update = await worker.sampleSystem()
-        guard requestedGeneration == generation else {
+        let update = await worker.sampleSystem(at: Date())
+        guard isRunning, requestedLifecycle == lifecycleGeneration else {
             return
         }
         enqueue(update.presentation)
@@ -519,15 +595,21 @@ final class MonitorCoordinator {
         }
     }
 
-    private func sampleProcesses(generation requestedGeneration: Int) async {
-        guard requestedGeneration == generation, !processRequestInFlight else {
+    private func sampleProcesses(lifecycle requestedLifecycle: Int) async {
+        guard isRunning,
+              requestedLifecycle == lifecycleGeneration,
+              !processRequestInFlight
+        else {
             return
         }
         processRequestInFlight = true
         defer { processRequestInFlight = false }
         let applications = runningApplicationIdentities()
-        let update = await worker.sampleProcesses(applications: applications)
-        guard requestedGeneration == generation else {
+        let update = await worker.sampleProcesses(
+            applications: applications,
+            at: Date()
+        )
+        guard isRunning, requestedLifecycle == lifecycleGeneration else {
             return
         }
         enqueue(update.presentation)
@@ -548,23 +630,34 @@ final class MonitorCoordinator {
     }
 
     private func enqueue(_ presentation: MonitorPresentation) {
-        pendingPresentation = presentation
+        let token = deliveryGeneration
+        pendingPresentation = (token, presentation)
         guard deliveryTask == nil else {
             return
         }
+        let deliveryYielder = self.deliveryYielder
         deliveryTask = Task { [weak self] in
-            await Task.yield()
+            await deliveryYielder.yield()
             guard let self else {
                 return
             }
-            let latest = pendingPresentation
-            pendingPresentation = nil
-            deliveryTask = nil
-            guard let latest else {
+            guard token == self.deliveryGeneration,
+                  let pending = self.pendingPresentation,
+                  pending.token == token
+            else {
                 return
             }
-            currentPresentation = latest
-            onStateChange?(latest)
+            self.pendingPresentation = nil
+            self.deliveryTask = nil
+            self.currentPresentation = pending.presentation
+            self.onStateChange?(pending.presentation)
         }
+    }
+
+    private func invalidatePendingDelivery() {
+        deliveryGeneration += 1
+        deliveryTask?.cancel()
+        deliveryTask = nil
+        pendingPresentation = nil
     }
 }

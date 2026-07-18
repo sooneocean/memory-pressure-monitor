@@ -21,7 +21,11 @@ final class PopoverViewController: NSViewController {
     private let notificationToggle = NSButton(checkboxWithTitle: "通知未開啟", target: nil, action: nil)
     private let loginItemToggle = NSButton(checkboxWithTitle: "登入時啟動：未開啟", target: nil, action: nil)
     private let serviceStatusLabel = NSTextField(labelWithString: "")
-    private var notificationStatus = NotificationStatus(isEnabled: false, message: "通知未開啟")
+    private var notificationStatus = NotificationStatus(
+        isEnabled: false,
+        isDesiredEnabled: false,
+        message: "通知未開啟"
+    )
     private var loginItemStatus = LoginItemStatus(isEnabled: false, requiresApproval: false, message: "登入時啟動：未開啟")
     private var state = AppViewState.make(
         snapshot: nil,
@@ -63,6 +67,9 @@ final class PopoverViewController: NSViewController {
         let quit = button("結束", action: #selector(quitPressed))
         notificationToggle.target = self
         notificationToggle.action = #selector(notificationPressed)
+        notificationToggle.identifier = NSUserInterfaceItemIdentifier(
+            "popover.toggle.notifications"
+        )
         loginItemToggle.target = self
         loginItemToggle.action = #selector(loginItemPressed)
 
@@ -137,8 +144,10 @@ final class PopoverViewController: NSViewController {
         guard isViewLoaded else {
             return
         }
-        notificationToggle.state = notificationStatus.isEnabled ? .on : .off
-        notificationToggle.title = notificationStatus.isEnabled ? "通知已開啟" : "通知未開啟"
+        notificationToggle.state = notificationStatus.isDesiredEnabled ? .on : .off
+        notificationToggle.title = notificationStatus.isEnabled
+            ? "通知已開啟"
+            : (notificationStatus.isDesiredEnabled ? "通知開啟中" : "通知未開啟")
         loginItemToggle.state = loginItemStatus.isEnabled ? .on : .off
         loginItemToggle.title = loginItemStatus.requiresApproval
             ? "登入時啟動：等待系統核准"

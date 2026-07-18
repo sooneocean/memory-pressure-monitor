@@ -3,7 +3,10 @@ import UserNotifications
 import MemoryGuardCore
 
 struct NotificationStatus: Equatable {
+    /// Whether notification delivery is currently effective.
     let isEnabled: Bool
+    /// The user's current checkbox intent, including pending authorization.
+    let isDesiredEnabled: Bool
     let message: String
 }
 
@@ -62,6 +65,7 @@ final class NotificationController {
         let enabled = defaults.bool(forKey: Key.isEnabled)
         status = NotificationStatus(
             isEnabled: enabled,
+            isDesiredEnabled: enabled,
             message: enabled ? "通知已開啟" : "通知未開啟"
         )
         desiredEnabled = enabled
@@ -80,7 +84,11 @@ final class NotificationController {
             return
         }
 
-        publish(NotificationStatus(isEnabled: false, message: "正在申請通知權限…"))
+        publish(NotificationStatus(
+            isEnabled: false,
+            isDesiredEnabled: true,
+            message: "正在申請通知權限…"
+        ))
         do {
             let granted = try await adapter.requestAuthorization()
             guard generation == operationGeneration, desiredEnabled else {
@@ -91,7 +99,11 @@ final class NotificationController {
                 return
             }
             defaults.set(true, forKey: Key.isEnabled)
-            publish(NotificationStatus(isEnabled: true, message: "通知已開啟"))
+            publish(NotificationStatus(
+                isEnabled: true,
+                isDesiredEnabled: true,
+                message: "通知已開啟"
+            ))
         } catch {
             guard generation == operationGeneration, desiredEnabled else {
                 return
@@ -128,7 +140,11 @@ final class NotificationController {
     private func disableNotifications(message: String) {
         desiredEnabled = false
         defaults.set(false, forKey: Key.isEnabled)
-        publish(NotificationStatus(isEnabled: false, message: message))
+        publish(NotificationStatus(
+            isEnabled: false,
+            isDesiredEnabled: false,
+            message: message
+        ))
     }
 
     private func publish(_ status: NotificationStatus) {
