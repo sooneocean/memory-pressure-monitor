@@ -74,12 +74,10 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate {
         publishVisibility(true)
     }
 
-    func windowDidBecomeVisible(_ notification: Notification) {
-        publishVisibility(true)
-    }
-
     func windowDidChangeOcclusionState(_ notification: Notification) {
-        publishVisibility(window?.occlusionState.contains(.visible) == true)
+        publishVisibility(
+            window?.isVisible == true && window?.occlusionState.contains(.visible) == true
+        )
     }
 
     private func buildInterface(in window: NSWindow) {

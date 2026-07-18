@@ -76,8 +76,7 @@ final class NotificationController {
         operationGeneration += 1
         let generation = operationGeneration
         guard enabled else {
-            defaults.set(false, forKey: Key.isEnabled)
-            publish(NotificationStatus(isEnabled: false, message: "通知未開啟"))
+            disableNotifications(message: "通知未開啟")
             return
         }
 
@@ -88,8 +87,7 @@ final class NotificationController {
                 return
             }
             guard granted else {
-                defaults.set(false, forKey: Key.isEnabled)
-                publish(NotificationStatus(isEnabled: false, message: "通知權限遭拒，未開啟通知"))
+                disableNotifications(message: "通知權限遭拒，未開啟通知")
                 return
             }
             defaults.set(true, forKey: Key.isEnabled)
@@ -98,11 +96,7 @@ final class NotificationController {
             guard generation == operationGeneration, desiredEnabled else {
                 return
             }
-            defaults.set(false, forKey: Key.isEnabled)
-            publish(NotificationStatus(
-                isEnabled: false,
-                message: "無法開啟通知：\(error.localizedDescription)"
-            ))
+            disableNotifications(message: "無法開啟通知：\(error.localizedDescription)")
         }
     }
 
@@ -110,6 +104,7 @@ final class NotificationController {
         guard status.isEnabled else {
             return
         }
+        let generation = operationGeneration
         let topGroups = event.topGroups.prefix(3).map(\.name).joined(separator: "、")
         let title = "記憶體壓力：\(event.level == .critical ? "嚴重" : "警告")"
         let body = topGroups.isEmpty
@@ -122,13 +117,18 @@ final class NotificationController {
             do {
                 try await adapter.schedule(title: title, body: body)
             } catch {
-                publish(NotificationStatus(
-                    isEnabled: false,
-                    message: "通知傳送失敗：\(error.localizedDescription)"
-                ))
-                defaults.set(false, forKey: Key.isEnabled)
+                guard generation == operationGeneration, desiredEnabled else {
+                    return
+                }
+                disableNotifications(message: "通知傳送失敗：\(error.localizedDescription)")
             }
         }
+    }
+
+    private func disableNotifications(message: String) {
+        desiredEnabled = false
+        defaults.set(false, forKey: Key.isEnabled)
+        publish(NotificationStatus(isEnabled: false, message: message))
     }
 
     private func publish(_ status: NotificationStatus) {

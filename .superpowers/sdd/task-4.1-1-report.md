@@ -35,3 +35,24 @@ No Memory Guard executable was launched. Tests used a controllable notification 
 ## Concerns
 
 No functional concerns. The macOS 13/Testing.framework linker warning above remains an environment warning.
+
+## Review follow-up: app-state gaps
+
+### RED evidence
+
+- Before the follow-up production change, the new notification tests failed with 6 issues: denied authorization, thrown authorization, and delivery failure each left `desiredEnabled` true, so the retry did not make authorization request number 2; a late delivery failure changed a newer enabled state, message, and defaults back to disabled.
+- The order-out test calls `window.orderOut(nil)` before the formal `windowDidChangeOcclusionState` callback and verifies `window.isVisible == false`; the existing visible-state behavior passed. The unsupported `windowDidBecomeVisible:` Swift method was not Objective-C exposed, so the runtime selector-surface check also passed before removal. Its removal is API-surface cleanup, while the behavior tests protect the formal occlusion path, explicit show/deminiaturize true events, repeated-event deduplication, and close false.
+
+### GREEN and verification
+
+- Each new notification test was then run individually after replacing the fake's single continuation with numbered authorization and queued schedule continuations; denied retry, thrown retry, delivery retry, and late-delivery generation protection all passed without a pending continuation.
+- `bash scripts/test.sh --filter MemoryGuardAppTests`: passed, 13 tests in 3 suites.
+- `bash scripts/test.sh`: passed, 77 tests in 14 suites.
+- `swift build -c release`: passed.
+- `git diff --check`: passed.
+
+### Follow-up behavior
+
+- All current notification failure paths synchronise desired state, persisted defaults, and displayed status to disabled. Delivery captures its generation and ignores a late error after a newer toggle generation.
+- The dashboard removes the unsupported method and determines occlusion visibility from both `window.isVisible` and the formal occlusion state. `show()` and deminiaturize still explicitly publish true; close and non-visible occlusion publish false through the deduplicating publisher.
+- No product executable, real notification permission, login registration, or process signal was used during this follow-up.

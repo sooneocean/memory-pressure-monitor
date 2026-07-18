@@ -5,7 +5,32 @@ import Testing
 
 @MainActor
 struct DashboardWindowControllerTests {
-    @Test func visibilityChangesFollowShowMiniaturizeDeminiaturizeAndClose() throws {
+    @Test func dashboardDoesNotExposeUnsupportedVisibilityDelegateSelector() {
+        let controller = DashboardWindowController()
+
+        #expect(controller.responds(to: NSSelectorFromString("windowDidBecomeVisible:")) == false)
+    }
+
+    @Test func visibilityChangesFollowOrderOutOcclusionShowAndCloseWithoutDuplicates() throws {
+        let controller = DashboardWindowController()
+        let window = try #require(controller.window)
+        var visibility: [Bool] = []
+        controller.onVisibilityChange = { visibility.append($0) }
+
+        controller.show()
+        window.orderOut(nil)
+        #expect(window.isVisible == false)
+        let occlusionChange = Notification(name: NSWindow.didChangeOcclusionStateNotification, object: window)
+        controller.windowDidChangeOcclusionState(occlusionChange)
+        controller.windowDidChangeOcclusionState(occlusionChange)
+        controller.show()
+        controller.windowWillClose(Notification(name: NSWindow.willCloseNotification, object: window))
+        controller.windowWillClose(Notification(name: NSWindow.willCloseNotification, object: window))
+
+        #expect(visibility == [true, false, true, false])
+    }
+
+    @Test func deminiaturizeRestoresVisibilityAndRepeatedCallbacksAreDeduplicated() throws {
         let controller = DashboardWindowController()
         let window = try #require(controller.window)
         var visibility: [Bool] = []
@@ -13,6 +38,7 @@ struct DashboardWindowControllerTests {
 
         controller.show()
         controller.windowDidMiniaturize(Notification(name: NSWindow.didMiniaturizeNotification, object: window))
+        controller.windowDidDeminiaturize(Notification(name: NSWindow.didDeminiaturizeNotification, object: window))
         controller.windowDidDeminiaturize(Notification(name: NSWindow.didDeminiaturizeNotification, object: window))
         controller.windowWillClose(Notification(name: NSWindow.willCloseNotification, object: window))
 
