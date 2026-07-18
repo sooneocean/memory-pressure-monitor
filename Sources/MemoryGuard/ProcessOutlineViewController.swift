@@ -15,6 +15,15 @@ final class ProcessOutlineViewController: NSViewController, NSOutlineViewDataSou
             self.target = target
             self.children = children
         }
+
+        convenience init(outlineNode: ProcessOutlineNode) {
+            self.init(
+                title: outlineNode.title,
+                detail: outlineNode.detail,
+                target: outlineNode.target,
+                children: outlineNode.children.map(Node.init(outlineNode:))
+            )
+        }
     }
 
     private let outline = NSOutlineView()
@@ -62,7 +71,10 @@ final class ProcessOutlineViewController: NSViewController, NSOutlineViewDataSou
     }
 
     func update(groups: [ProcessGroup]?) {
-        roots = (groups ?? []).map(makeGroupNode).sorted { $0.title < $1.title }
+        roots = (groups ?? [])
+            .map(ProcessOutlineBuilder.build(group:))
+            .map(Node.init(outlineNode:))
+            .sorted { $0.title < $1.title }
         guard isViewLoaded else {
             return
         }
@@ -117,64 +129,4 @@ final class ProcessOutlineViewController: NSViewController, NSOutlineViewDataSou
         return cell
     }
 
-    private func makeGroupNode(_ group: ProcessGroup) -> Node {
-        let target = terminationTarget(for: group)
-        let title = groupName(group.identity)
-        let groupNode = Node(
-            title: title,
-            detail: ByteFormatting.memory(group.knownFootprintBytes),
-            target: target
-        )
-        let byParent = Dictionary(grouping: group.processes, by: \.parentPID)
-        let pids = Set(group.processes.map(\.pid))
-        var usedPIDs: Set<Int32> = []
-
-        func build(_ process: ProcessSample) -> Node? {
-            guard usedPIDs.insert(process.pid).inserted else {
-                return nil
-            }
-            let node = Node(
-                title: "\(process.name)（PID \(process.pid)）",
-                detail: process.footprintBytes.map(ByteFormatting.memory) ?? "無法讀取",
-                target: target
-            )
-            node.children = byParent[process.pid, default: []]
-                .sorted { $0.pid < $1.pid }
-                .compactMap(build)
-            return node
-        }
-
-        let naturalRoots = group.processes
-            .filter { !pids.contains($0.parentPID) }
-            .sorted { $0.pid < $1.pid }
-        groupNode.children = naturalRoots.compactMap(build)
-        for process in group.processes.sorted(by: { $0.pid < $1.pid }) where !usedPIDs.contains(process.pid) {
-            if let node = build(process) {
-                groupNode.children.append(node)
-            }
-        }
-        return groupNode
-    }
-
-    private func terminationTarget(for group: ProcessGroup) -> TerminationTarget? {
-        switch group.identity {
-        case let .application(application):
-            guard let root = group.processes.first(where: { $0.pid == application.pid }) else {
-                return nil
-            }
-            return .application(expectedApplication: application, expectedRoot: root)
-        case let .command(rootPID, _):
-            guard let root = group.processes.first(where: { $0.pid == rootPID }) else {
-                return nil
-            }
-            return .subtree(expectedRoot: root)
-        }
-    }
-
-    private func groupName(_ identity: ProcessGroupIdentity) -> String {
-        switch identity {
-        case let .application(application): return application.name
-        case let .command(_, name): return name
-        }
-    }
 }

@@ -8,7 +8,7 @@ struct MonitorPresentation: Sendable {
     let groups: [ProcessGroup]?
 }
 
-struct ProcessExecutionIdentity: Equatable, Sendable {
+struct ProcessExecutionIdentity: Hashable, Sendable {
     let pid: Int32
     let userID: UInt32
     let startTime: Date
@@ -20,6 +20,7 @@ struct TerminationValidation: Sendable {
     let currentFootprintBytes: UInt64
     let currentProcessCount: Int
     let affectedNames: [String]
+    let affectedIdentities: [ProcessExecutionIdentity]
 
     var eligibleIdentities: [ProcessExecutionIdentity] {
         plan.eligibleLeafFirst.compactMap { process in
@@ -32,6 +33,36 @@ struct TerminationValidation: Sendable {
                 startTime: startTime
             )
         }
+    }
+
+    var hasCompleteAffectedIdentities: Bool {
+        affectedIdentities.count == currentProcessCount
+            && Set(affectedIdentities).count == affectedIdentities.count
+    }
+
+    func hasSameConfirmedIdentities(as other: TerminationValidation) -> Bool {
+        hasSameIdentitySet(eligibleIdentities, other.eligibleIdentities)
+            && hasSameIdentitySet(affectedIdentities, other.affectedIdentities)
+    }
+
+    func identitiesToVerifyAfterDispatch() -> [ProcessExecutionIdentity] {
+        switch target {
+        case .application:
+            return affectedIdentities
+        case .subtree:
+            return eligibleIdentities
+        }
+    }
+
+    private func hasSameIdentitySet(
+        _ first: [ProcessExecutionIdentity],
+        _ second: [ProcessExecutionIdentity]
+    ) -> Bool {
+        let firstSet = Set(first)
+        let secondSet = Set(second)
+        return first.count == firstSet.count
+            && second.count == secondSet.count
+            && firstSet == secondSet
     }
 }
 
@@ -198,14 +229,17 @@ actor MonitorWorker {
         }
 
         let plan = rejectMissingStartTimes(in: initialPlan)
+        let affectedIdentities = affectedProcesses.compactMap(processIdentity)
         return TerminationValidation(
             target: target,
             plan: plan,
             currentFootprintBytes: footprint,
             currentProcessCount: affectedProcesses.count,
             affectedNames: affectedProcesses
+                .filter { $0.startTime != nil }
                 .map { "\($0.name)（PID \($0.pid)）" }
-                .sorted()
+                .sorted(),
+            affectedIdentities: affectedIdentities
         )
     }
 
@@ -241,6 +275,17 @@ actor MonitorWorker {
             eligible.append(process)
         }
         return TerminationPlan(eligibleLeafFirst: eligible, rejected: rejected)
+    }
+
+    private func processIdentity(_ process: ProcessSample) -> ProcessExecutionIdentity? {
+        guard let startTime = process.startTime else {
+            return nil
+        }
+        return ProcessExecutionIdentity(
+            pid: process.pid,
+            userID: process.userID,
+            startTime: startTime
+        )
     }
 
     private func sumFootprint(_ samples: [ProcessSample]) -> UInt64 {

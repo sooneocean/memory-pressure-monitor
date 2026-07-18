@@ -1,18 +1,17 @@
 import AppKit
-import Darwin
 import MemoryGuardCore
 
 @MainActor
 final class ProcessActionController {
-    private struct DispatchOutcome {
-        let sentAnyRequest: Bool
-        let failedNames: [String]
-    }
-
     private let coordinator: MonitorCoordinator
+    private let dispatcher: TerminationDispatcher
 
-    init(coordinator: MonitorCoordinator) {
+    init(
+        coordinator: MonitorCoordinator,
+        dispatcher: TerminationDispatcher = TerminationDispatcher()
+    ) {
         self.coordinator = coordinator
+        self.dispatcher = dispatcher
     }
 
     func confirmAndTerminate(target: TerminationTarget, from window: NSWindow?) {
@@ -36,7 +35,8 @@ final class ProcessActionController {
             )
             return
         }
-        guard !initial.plan.eligibleLeafFirst.isEmpty else {
+        guard initial.hasCompleteAffectedIdentities,
+              !initial.plan.eligibleLeafFirst.isEmpty else {
             showMessage(
                 title: "沒有可安全結束的程序",
                 detail: validationDetail(initial),
@@ -59,97 +59,35 @@ final class ProcessActionController {
             showRetry(from: window)
             return
         }
-        guard final.eligibleIdentities == initial.eligibleIdentities,
+        guard final.hasCompleteAffectedIdentities,
+              final.hasSameConfirmedIdentities(as: initial),
               final.plan.rejected == initial.plan.rejected,
               !final.plan.eligibleLeafFirst.isEmpty else {
             showRetry(from: window)
             return
         }
 
-        let requestedIdentities = final.eligibleIdentities
-        let outcome: DispatchOutcome
-        switch final.target {
-        case let .application(expectedApplication, _):
-            outcome = DispatchOutcome(
-                sentAnyRequest: terminateApplication(expectedApplication),
-                failedNames: []
-            )
-        case .subtree:
-            outcome = terminateSubtree(final.plan.eligibleLeafFirst)
-        }
+        let requestedIdentities = final.identitiesToVerifyAfterDispatch()
+        let outcome = dispatcher.dispatch(target: final.target, plan: final.plan)
 
-        guard outcome.sentAnyRequest else {
-            showMessage(
-                title: "無法送出結束要求",
-                detail: "系統拒絕了正常結束要求；Memory Guard 不會強制結束程序。",
-                from: window
-            )
-            return
-        }
-
-        do {
-            try await Task.sleep(nanoseconds: 3_000_000_000)
-        } catch {
-            return
-        }
+        try? await Task.sleep(nanoseconds: 3_000_000_000)
         guard let survivors = await coordinator.survivingProcesses(
             matching: requestedIdentities
         ) else {
-            showMessage(
-                title: "已送出結束要求",
-                detail: "但無法重新讀取程序，因此不能確認結果。",
-                from: window
+            let presentation = TerminationResultFormatter.format(
+                outcome: outcome,
+                survivors: nil
             )
+            showMessage(title: presentation.title, detail: presentation.detail, from: window)
+            coordinator.refreshImmediately()
             return
         }
-        let dispatchWarning = outcome.failedNames.isEmpty
-            ? ""
-            : "\n\n未能送出正常結束要求：\(outcome.failedNames.joined(separator: "、"))"
-        if survivors.isEmpty {
-            showMessage(
-                title: "程序已結束",
-                detail: "所有已確認的程序都已正常退出。\(dispatchWarning)",
-                from: window
-            )
-        } else {
-            let names = survivors.map { "\($0.name)（PID \($0.pid)）" }.joined(separator: "\n")
-            showMessage(
-                title: "仍有程序存活",
-                detail: "\(names)\(dispatchWarning)\n\nMemory Guard 不會改用強制結束。",
-                from: window
-            )
-        }
-        coordinator.refreshImmediately()
-    }
-
-    private func terminateApplication(_ expected: ApplicationIdentity) -> Bool {
-        guard
-            let application = NSRunningApplication(processIdentifier: expected.pid),
-            !application.isTerminated
-        else {
-            return false
-        }
-        if let bundleIdentifier = expected.bundleIdentifier,
-           application.bundleIdentifier != bundleIdentifier {
-            return false
-        }
-        return application.terminate()
-    }
-
-    private func terminateSubtree(_ processes: [ProcessSample]) -> DispatchOutcome {
-        var sentAnyRequest = false
-        var failedNames: [String] = []
-        for process in processes {
-            if Darwin.kill(process.pid, SIGTERM) == 0 {
-                sentAnyRequest = true
-            } else {
-                failedNames.append("\(process.name)（PID \(process.pid)）")
-            }
-        }
-        return DispatchOutcome(
-            sentAnyRequest: sentAnyRequest,
-            failedNames: failedNames.sorted()
+        let presentation = TerminationResultFormatter.format(
+            outcome: outcome,
+            survivors: survivors
         )
+        showMessage(title: presentation.title, detail: presentation.detail, from: window)
+        coordinator.refreshImmediately()
     }
 
     private func validationDetail(_ validation: TerminationValidation) -> String {
