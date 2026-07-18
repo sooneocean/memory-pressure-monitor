@@ -90,3 +90,40 @@ unregistration ran, and no process signal was sent.
 
 No functional concerns. The macOS 13/Testing.framework warning above remains
 an environment warning.
+
+## Review follow-up: independent history errors
+
+### RED evidence
+
+The review identified that the original operation-tagged tuple could retain
+only one history error. The expanded `MonitorWorkerTests` suite ran 11 tests
+and failed 4 new tests with one issue each:
+
+- prune failure followed by append failure and append recovery ended with
+  freshness text exactly `資料為最新`, so the unresolved prune failure vanished;
+- simultaneous load and prune failures displayed only the prune failure;
+- simultaneous append and prune failures displayed only the prune failure;
+- after a later successful prune, the unresolved load and append scenario
+  displayed only the append failure.
+
+These assertions use only worker presentations, successful appended records,
+and load/prune cutoffs. The fake implements the production `HistoryStoring`
+surface and injects numbered load, append, and prune failures.
+
+### GREEN and verification
+
+- `bash scripts/test.sh --filter 'MonitoringPolicyTests|PressureAnalyzerTests|MonitorWorkerTests'`:
+  passed, 32 tests in 3 suites.
+- `bash scripts/test.sh`: passed, 95 tests in 15 suites.
+- `swift build -c release`: passed.
+- `git diff --check`: passed.
+
+### Follow-up behavior
+
+- Unresolved history errors are stored independently by operation.
+- A success removes only the matching load, append, or prune error.
+- Presentation text renders all unresolved messages in the fixed order
+  load, append, then prune; dictionary iteration order cannot affect UI text.
+- Tests cover all three failures being visible together and a next-day prune
+  success clearing only prune while load and append remain visible.
+- The safety confirmation above remains unchanged.

@@ -171,6 +171,119 @@ struct MonitorWorkerTests {
         ])
     }
 
+    @Test func successfulAppendCannotEraseEarlierPruneFailureAfterAppendFailure() async {
+        let firstDay = Date(timeIntervalSince1970: 3 * 86_400 + 3_600)
+        let store = FakeHistoryStore(
+            appendFailureAttempts: [1],
+            pruneFailureAttempts: [1]
+        )
+        let worker = makeWorker(historyStore: store)
+
+        _ = await worker.bootstrap(at: firstDay)
+        _ = await worker.sampleProcesses(applications: [], at: firstDay)
+        _ = await worker.sampleSystem(at: firstDay.addingTimeInterval(60))
+        let appendRecovered = await worker.sampleSystem(
+            at: firstDay.addingTimeInterval(120)
+        )
+
+        #expect(
+            appendRecovered.presentation.viewState.freshnessText
+                == "資料為最新 · 無法清理歷史資料：測試清理失敗"
+        )
+        #expect(store.recordedPruneCutoffs() == [
+            firstDay.addingTimeInterval(-48 * 60 * 60),
+        ])
+        #expect(appendedPointTimestamps(in: store) == [
+            firstDay.addingTimeInterval(120),
+        ])
+    }
+
+    @Test func bootstrapShowsLoadAndPruneFailuresTogetherInFixedOrder() async {
+        let now = Date(timeIntervalSince1970: 3 * 86_400)
+        let store = FakeHistoryStore(
+            loadFailureAttempts: [1],
+            pruneFailureAttempts: [1]
+        )
+        let worker = makeWorker(historyStore: store)
+
+        let result = await worker.bootstrap(at: now)
+
+        #expect(
+            result.presentation.viewState.freshnessText
+                == "資料可能已過期 · 無法讀取歷史資料：測試讀取失敗"
+                    + " · 無法清理歷史資料：測試清理失敗"
+        )
+        #expect(result.presentation.viewState.history.isEmpty)
+        #expect(result.presentation.viewState.events.isEmpty)
+        #expect(store.recordedLoadCutoffs() == [
+            now.addingTimeInterval(-24 * 60 * 60),
+        ])
+        #expect(store.recordedPruneCutoffs() == [
+            now.addingTimeInterval(-48 * 60 * 60),
+        ])
+    }
+
+    @Test func sampleShowsAppendAndPruneFailuresTogetherInFixedOrder() async {
+        let firstDay = Date(timeIntervalSince1970: 3 * 86_400 + 3_600)
+        let secondDay = firstDay.addingTimeInterval(24 * 60 * 60)
+        let store = FakeHistoryStore(
+            appendFailureAttempts: [1],
+            pruneFailureAttempts: [2]
+        )
+        let worker = makeWorker(historyStore: store)
+
+        _ = await worker.bootstrap(at: firstDay)
+        _ = await worker.sampleProcesses(applications: [], at: firstDay)
+        let result = await worker.sampleSystem(at: secondDay)
+
+        #expect(
+            result.presentation.viewState.freshnessText
+                == "資料為最新 · 無法寫入歷史資料：測試寫入失敗"
+                    + " · 無法清理歷史資料：測試清理失敗"
+        )
+        #expect(result.presentation.snapshot?.timestamp == secondDay)
+        #expect(store.appendedRecords().isEmpty)
+        #expect(store.recordedPruneCutoffs() == [
+            firstDay.addingTimeInterval(-48 * 60 * 60),
+            secondDay.addingTimeInterval(-48 * 60 * 60),
+        ])
+    }
+
+    @Test func nextDayPruneSuccessClearsOnlyPruneFailure() async {
+        let firstDay = Date(timeIntervalSince1970: 3 * 86_400 + 3_600)
+        let secondDay = firstDay.addingTimeInterval(24 * 60 * 60)
+        let store = FakeHistoryStore(
+            loadFailureAttempts: [1],
+            appendFailureAttempts: [1, 2],
+            pruneFailureAttempts: [1]
+        )
+        let worker = makeWorker(historyStore: store)
+
+        _ = await worker.bootstrap(at: firstDay)
+        _ = await worker.sampleProcesses(applications: [], at: firstDay)
+        let allFailures = await worker.sampleSystem(
+            at: firstDay.addingTimeInterval(60)
+        )
+        let pruneRecovered = await worker.sampleSystem(at: secondDay)
+
+        #expect(
+            allFailures.presentation.viewState.freshnessText
+                == "資料為最新 · 無法讀取歷史資料：測試讀取失敗"
+                    + " · 無法寫入歷史資料：測試寫入失敗"
+                    + " · 無法清理歷史資料：測試清理失敗"
+        )
+        #expect(
+            pruneRecovered.presentation.viewState.freshnessText
+                == "資料為最新 · 無法讀取歷史資料：測試讀取失敗"
+                    + " · 無法寫入歷史資料：測試寫入失敗"
+        )
+        #expect(store.appendedRecords().isEmpty)
+        #expect(store.recordedPruneCutoffs() == [
+            firstDay.addingTimeInterval(-48 * 60 * 60),
+            secondDay.addingTimeInterval(-48 * 60 * 60),
+        ])
+    }
+
     private func makeWorker(
         pressure: MemoryPressureLevel = .normal,
         historyStore: FakeHistoryStore
@@ -235,29 +348,45 @@ private struct FakeProcessSampler: ProcessSampling {
 private final class FakeHistoryStore: HistoryStoring, @unchecked Sendable {
     private let lock = NSLock()
     private let records: [HistoryRecord]
+    private let loadFailureAttempts: Set<Int>
+    private let appendFailureAttempts: Set<Int>
     private let pruneFailureAttempts: Set<Int>
+    private var loadAttemptCount = 0
+    private var appendAttemptCount = 0
     private var loadCutoffs: [Date] = []
     private var pruneCutoffs: [Date] = []
     private var appends: [HistoryRecord] = []
 
     init(
         records: [HistoryRecord] = [],
+        loadFailureAttempts: Set<Int> = [],
+        appendFailureAttempts: Set<Int> = [],
         pruneFailureAttempts: Set<Int> = []
     ) {
         self.records = records
+        self.loadFailureAttempts = loadFailureAttempts
+        self.appendFailureAttempts = appendFailureAttempts
         self.pruneFailureAttempts = pruneFailureAttempts
     }
 
     func append(_ record: HistoryRecord) throws {
         lock.lock()
         defer { lock.unlock() }
+        appendAttemptCount += 1
+        if appendFailureAttempts.contains(appendAttemptCount) {
+            throw FakeHistoryError.appendFailed
+        }
         appends.append(record)
     }
 
     func load(since cutoff: Date) throws -> [HistoryRecord] {
         lock.lock()
         defer { lock.unlock() }
+        loadAttemptCount += 1
         loadCutoffs.append(cutoff)
+        if loadFailureAttempts.contains(loadAttemptCount) {
+            throw FakeHistoryError.loadFailed
+        }
         return records
             .filter { $0.timestamp >= cutoff }
             .sorted { $0.timestamp < $1.timestamp }
@@ -292,10 +421,19 @@ private final class FakeHistoryStore: HistoryStoring, @unchecked Sendable {
 }
 
 private enum FakeHistoryError: LocalizedError {
+    case loadFailed
+    case appendFailed
     case pruneFailed
 
     var errorDescription: String? {
-        "測試清理失敗"
+        switch self {
+        case .loadFailed:
+            return "測試讀取失敗"
+        case .appendFailed:
+            return "測試寫入失敗"
+        case .pruneFailed:
+            return "測試清理失敗"
+        }
     }
 }
 

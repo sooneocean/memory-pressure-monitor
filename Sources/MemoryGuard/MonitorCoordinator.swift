@@ -41,10 +41,16 @@ struct WorkerResult: Sendable {
 }
 
 actor MonitorWorker {
-    private enum HistoryOperation {
+    private enum HistoryOperation: Hashable {
         case load
         case append
         case prune
+
+        static let displayOrder: [HistoryOperation] = [
+            .load,
+            .append,
+            .prune,
+        ]
     }
 
     private let systemSampler: any SystemMemorySampling
@@ -60,10 +66,7 @@ actor MonitorWorker {
     private var growthByGroup: [ProcessGroupIdentity: GroupGrowth] = [:]
     private var historyPoints: [HistoryPoint] = []
     private var pressureEvents: [PressureEvent] = []
-    private var historyError: (
-        operation: HistoryOperation,
-        message: String
-    )?
+    private var historyErrors: [HistoryOperation: String] = [:]
 
     init(
         systemSampler: any SystemMemorySampling = LiveSystemMemorySampler(),
@@ -99,10 +102,7 @@ actor MonitorWorker {
             analyzer.restoreCooldown(from: pressureEvents, at: now)
             clearHistoryError(for: .load)
         } catch {
-            historyError = (
-                .load,
-                "無法讀取歷史資料：\(error.localizedDescription)"
-            )
+            historyErrors[.load] = "無法讀取歷史資料：\(error.localizedDescription)"
         }
         pruneHistoryIfNeeded(at: now)
         return result()
@@ -258,10 +258,7 @@ actor MonitorWorker {
             try historyStore.append(record)
             clearHistoryError(for: .append)
         } catch {
-            historyError = (
-                .append,
-                "無法寫入歷史資料：\(error.localizedDescription)"
-            )
+            historyErrors[.append] = "無法寫入歷史資料：\(error.localizedDescription)"
         }
     }
 
@@ -275,18 +272,12 @@ actor MonitorWorker {
             )
             clearHistoryError(for: .prune)
         } catch {
-            historyError = (
-                .prune,
-                "無法清理歷史資料：\(error.localizedDescription)"
-            )
+            historyErrors[.prune] = "無法清理歷史資料：\(error.localizedDescription)"
         }
     }
 
     private func clearHistoryError(for operation: HistoryOperation) {
-        guard historyError?.operation == operation else {
-            return
-        }
-        historyError = nil
+        historyErrors[operation] = nil
     }
 
     private func trimHistory(relativeTo timestamp: Date) {
@@ -305,11 +296,16 @@ actor MonitorWorker {
             isStale: isStale,
             growthByGroup: growthByGroup
         )
-        if let historyError {
+        let historyErrorMessages = HistoryOperation.displayOrder.compactMap {
+            historyErrors[$0]
+        }
+        if !historyErrorMessages.isEmpty {
             viewState = AppViewState(
                 pressureLabel: viewState.pressureLabel,
                 pressureColor: viewState.pressureColor,
-                freshnessText: "\(viewState.freshnessText) · \(historyError.message)",
+                freshnessText: (
+                    [viewState.freshnessText] + historyErrorMessages
+                ).joined(separator: " · "),
                 activeText: viewState.activeText,
                 wiredText: viewState.wiredText,
                 compressedText: viewState.compressedText,
