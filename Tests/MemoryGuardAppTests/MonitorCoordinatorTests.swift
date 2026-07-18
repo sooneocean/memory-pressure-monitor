@@ -21,7 +21,13 @@ struct MonitorCoordinatorTests {
         )
         var deliveredEvents: [PressureEvent] = []
         var deliveredTimestamps: [Date] = []
-        coordinator.onPressureEvent = { deliveredEvents.append($0) }
+        let criticalEventEnqueued = MainActorBarrier()
+        coordinator.onPressureEvent = { event in
+            deliveredEvents.append(event)
+            if event == criticalEvent {
+                criticalEventEnqueued.signal()
+            }
+        }
         coordinator.onStateChange = { presentation in
             if let timestamp = presentation.snapshot?.timestamp {
                 deliveredTimestamps.append(timestamp)
@@ -29,14 +35,15 @@ struct MonitorCoordinatorTests {
         }
 
         coordinator.start()
-        await yielder.waitForYield(count: 1)
-        await yielder.releaseYield(number: 1)
+        await yielder.waitForPendingYield()
+        await yielder.releaseAllPendingYields()
         await worker.waitForSystemRequest(count: 1)
         coordinator.setDashboardVisible(true)
         #expect(await worker.systemRequestCount() == 1)
         await worker.releaseSystemRequest(number: 1)
-        await yielder.waitForYield(count: 2)
-        await yielder.releaseYield(number: 2)
+        await criticalEventEnqueued.wait()
+        await yielder.waitForPendingYield()
+        await yielder.releaseAllPendingYields()
         await settle()
 
         #expect(deliveredEvents == [criticalEvent])
@@ -136,6 +143,10 @@ private actor ControlledCoordinatorWorker: MonitorWorking {
     private var suspendedSystemRequests: [
         (WorkerResult, CheckedContinuation<WorkerResult, Never>)
     ] = []
+    private var isSystemCommitSuspended = false
+    private var blockedProcessRequests: [
+        CheckedContinuation<WorkerResult, Never>
+    ] = []
 
     init(
         bootstrapResult: WorkerResult = workerResult(
@@ -167,6 +178,7 @@ private actor ControlledCoordinatorWorker: MonitorWorking {
             latestResult = value
             return value
         case let .suspended(value):
+            isSystemCommitSuspended = true
             return await withCheckedContinuation { continuation in
                 suspendedSystemRequests.append((value, continuation))
             }
@@ -177,7 +189,12 @@ private actor ControlledCoordinatorWorker: MonitorWorking {
         applications: [ApplicationIdentity],
         at timestamp: Date
     ) async -> WorkerResult {
-        latestResult
+        guard isSystemCommitSuspended else {
+            return latestResult
+        }
+        return await withCheckedContinuation { continuation in
+            blockedProcessRequests.append(continuation)
+        }
     }
 
     func validateTermination(
@@ -210,7 +227,13 @@ private actor ControlledCoordinatorWorker: MonitorWorking {
         }
         let (result, continuation) = suspendedSystemRequests[index]
         latestResult = result
+        isSystemCommitSuspended = false
+        let processRequests = blockedProcessRequests
+        blockedProcessRequests.removeAll()
         continuation.resume(returning: result)
+        for processRequest in processRequests {
+            processRequest.resume(returning: result)
+        }
     }
 
     func systemRequestCount() -> Int {
@@ -227,6 +250,7 @@ private struct ImmediatePresentationYielder: PresentationYielding {
 private actor ControlledPresentationYielder: PresentationYielding {
     private var continuations: [CheckedContinuation<Void, Never>?] = []
     private var waiters: [(Int, CheckedContinuation<Void, Never>)] = []
+    private var pendingWaiters: [CheckedContinuation<Void, Never>] = []
 
     func yield() async {
         let callNumber = continuations.count + 1
@@ -237,6 +261,10 @@ private actor ControlledPresentationYielder: PresentationYielding {
             for (_, waiter) in ready {
                 waiter.resume()
             }
+            for waiter in pendingWaiters {
+                waiter.resume()
+            }
+            pendingWaiters.removeAll()
         }
     }
 
@@ -258,6 +286,48 @@ private actor ControlledPresentationYielder: PresentationYielding {
         }
         continuations[index] = nil
         continuation.resume()
+    }
+
+    func waitForPendingYield() async {
+        guard continuations.contains(where: { $0 != nil }) else {
+            await withCheckedContinuation { continuation in
+                pendingWaiters.append(continuation)
+            }
+            return
+        }
+    }
+
+    func releaseAllPendingYields() {
+        let pending = continuations.compactMap { $0 }
+        for index in continuations.indices {
+            continuations[index] = nil
+        }
+        for continuation in pending {
+            continuation.resume()
+        }
+    }
+}
+
+@MainActor
+private final class MainActorBarrier {
+    private var isSignalled = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func signal() {
+        isSignalled = true
+        for waiter in waiters {
+            waiter.resume()
+        }
+        waiters.removeAll()
+    }
+
+    func wait() async {
+        guard !isSignalled else {
+            return
+        }
+        await withCheckedContinuation { continuation in
+            waiters.append(continuation)
+        }
     }
 }
 

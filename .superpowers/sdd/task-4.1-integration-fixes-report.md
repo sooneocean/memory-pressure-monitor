@@ -79,3 +79,43 @@ process signal or termination request was sent.
 No functional concerns. Test linking still prints the existing environment
 warning that `Testing.framework` was built for macOS 14 while the package
 targets macOS 13; it does not fail tests or the release build.
+
+## Re-review follow-up: deterministic coordinator harness
+
+### Flaky RED evidence
+
+The integration re-review found that the original fake worker did not model
+the production `MonitorWorker` actor's non-reentrant synchronous state commit.
+While its fake system request was suspended, a reentrant process request could
+return the old bootstrap presentation. The test also assumed the critical
+delivery was always yield number 2.
+
+Before the harness change, a repeated whole-suite command failed on iteration
+2:
+
+`for i in $(seq 1 50); do bash scripts/test.sh --filter MonitorCoordinatorTests; done`
+
+The pressure event callback had fired, but
+`cadenceSwitchKeepsInFlightSystemEventAndPresentation` reported
+`critical presentation count 0`, failing at
+`MonitorCoordinatorTests.swift:43`.
+
+### Harness correction
+
+- A process request now waits behind a suspended fake system commit. Releasing
+  the system request first updates `latestResult`, then releases every blocked
+  process request with that committed result. The fake can no longer expose an
+  impossible old bootstrap value during the commit.
+- A main-actor barrier records the critical event callback. Because production
+  enqueues the presentation immediately before invoking that callback, the
+  barrier proves the critical enqueue has happened.
+- The controlled yielder now waits for any pending delivery and releases all
+  currently pending deliveries. The test no longer hard-codes yield number 2.
+- No production file or interface changed in this follow-up.
+
+### Stability verification
+
+- Repeated whole coordinator suite: 50 consecutive iterations passed,
+  4 tests per iteration, for 200 test executions with zero failures.
+- The focused combined, full, release, and diff checks below were rerun before
+  the follow-up commit.
