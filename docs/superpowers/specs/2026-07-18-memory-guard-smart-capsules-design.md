@@ -257,13 +257,23 @@ The seven-day baseline file stores only fixed-size numeric samples. It is read
 in a temporary buffer to rebuild robust statistics, then the buffer is
 released. No PID history is persisted.
 
+Startup uses bounded queries for the most recent history point and the latest
+pressure event per level. These seed minute deduplication and notification
+cooldown without loading the full dashboard history.
+
 Hard bounds:
 
 - detailed points: 1,440 for a 24-hour dashboard window;
 - baseline samples: 2,016 for seven days;
 - event rows rendered at once: 100;
-- capsule list rendered at once: 100, with lazy detail resolution; and
+- stored capsules: 100, with lazy detail resolution;
+- explicit resources per capsule: 64;
+- encoded bookmark data per resource: 64 KiB;
+- one capsule manifest: 4 MiB; and
 - one replacement transaction at a time.
+
+Creating or importing data beyond a hard bound fails before any existing
+capsule is modified.
 
 ## Capsule Restoration Contracts
 
@@ -300,7 +310,9 @@ System applications, Memory Guard itself, applications without stable bundle
 identity, another user's processes, and rejected termination targets cannot
 become capsules.
 
-Capsule creation writes the manifest before any termination is offered.
+Capsule creation validates the capsule, resource, bookmark, and manifest limits
+before it writes the manifest. The manifest is durable before any termination
+is offered.
 
 ## Cold-Store Transaction
 
@@ -385,7 +397,9 @@ meets the target. Within the same count it prefers, in order:
 
 The exact subset search is bounded to the 24 highest-footprint eligible
 candidates. This is well above the expected number of GUI workspaces while
-preventing unbounded combinatorial work. If more than 24 candidates exist, the
+preventing unbounded work. The implementation uses a meet-in-the-middle search
+over two sets of at most 12 candidates, then applies the tie-break rules above;
+it does not enumerate all `2^24` subsets. If more than 24 candidates exist, the
 remaining candidates stay visible for manual inclusion but do not enter the
 automatic proposal.
 
@@ -412,8 +426,9 @@ Capsules live under:
 
 The current transaction journal lives separately from capsule manifests.
 Writes use a symlink-safe, atomic local store: write a same-directory temporary
-file, flush it, rename it over the destination, and reject symbolic links or
-non-regular files.
+file, flush the file, rename it over the destination, flush the parent
+directory, and reject symbolic links or non-regular files. Directories use
+owner-only `0700` permissions and files use owner-only `0600` permissions.
 
 On startup, `CapsuleReconciler` compares every nonterminal journal and capsule
 state with current running application identities:
@@ -490,6 +505,8 @@ non-overlapping at 900×640 and 760×540.
   current user's Application Support directory.
 - Stored manifests exclude arbitrary arguments, environment variables,
   document contents, shell commands, and secrets.
+- Capsule names, resource counts, bookmark sizes, and total manifest sizes are
+  validated before decoding or persistence.
 - File resolution rejects symbolic-link substitution at the store boundary.
 - Application resume validates the current bundle identifier against the
   stored identity.
@@ -526,7 +543,10 @@ hard gate blocks release.
 - cadence selection for visibility and every health level;
 - capsule model round trip and state-machine transitions;
 - replacement eligibility, exact target math, minimal candidate count,
-  reliability ordering, overshoot, inactivity, and 24-candidate bound;
+  reliability ordering, overshoot, inactivity, meet-in-the-middle search, and
+  24-candidate bound;
+- capsule count, resource count, bookmark size, manifest size, file mode, and
+  pre-write rejection limits;
 - unknown incoming footprint producing no fabricated plan; and
 - crash reconciliation for every nonterminal state.
 
