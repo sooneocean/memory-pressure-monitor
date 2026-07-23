@@ -37,22 +37,41 @@ swift build -c release
 bash scripts/test.sh
 ```
 
+### Personal-test installation
+
+For your own Mac, install the current personal-test release from Terminal:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/sooneocean/memory-pressure-monitor/v0.1.1/scripts/install-local.sh | bash
+```
+
+The installer downloads only from this repository's `v0.1.1` release, verifies
+the package SHA-256 checksum, and asks macOS for an administrator password to
+install the app into `/Applications`. It removes quarantine metadata only from
+the temporary package it downloaded; it does not disable Gatekeeper, SIP, or
+other system-wide security controls. Use `--dry-run` to verify the release
+without installing.
+
+This is for personal testing only. It is not Apple-notarized and must not be
+treated as a trusted public distribution method.
+
+### Build local artifacts
+
 To create a local macOS application bundle and installer image:
 
 ```bash
-bash scripts/package-macos.sh 0.1.0
+bash scripts/package-macos.sh 0.1.1
 ```
 
-This writes a `.app`, `.pkg` installer, `.zip`, and installer `.dmg` under
-`dist/`. Open the DMG and double-click the `.pkg` to install Memory Guard into
-`/Applications`. The artifacts are ad-hoc signed for local testing; Apple
-Developer signing and notarization are required before distributing them as a
-trusted public macOS release.
+This writes a `.app`, `.pkg` installer, `.zip`, installer `.dmg`, and
+`SHA256SUMS.txt` manifest under `dist/`. The artifacts are ad-hoc signed for
+local testing; Apple Developer signing and notarization are required before
+distributing them as a trusted public macOS release.
 
 The test wrapper adds the macOS `Testing.framework` search path required by
 the current SwiftPM test targets. The AppKit executable is developed as a
-SwiftPM executable; packaging, signing, notarization, and distribution are
-not yet automated.
+SwiftPM executable; personal-test packaging is automated, but Developer ID
+signing, notarization, and public distribution are not.
 
 ## Development launch
 
