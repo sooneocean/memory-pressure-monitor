@@ -9,6 +9,8 @@ DIST_DIR="$ROOT_DIR/dist"
 APP_DIR="$DIST_DIR/$APP_NAME"
 DMG_PATH="$DIST_DIR/MemoryGuard-$VERSION.dmg"
 ZIP_PATH="$DIST_DIR/MemoryGuard-$VERSION-macOS.zip"
+PKG_PATH="$DIST_DIR/MemoryGuard-$VERSION.pkg"
+INSTALLER_DIR="$DIST_DIR/Memory Guard Installer"
 
 if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
   echo "Version must look like 1.2.3 or 1.2.3-beta.1" >&2
@@ -16,7 +18,7 @@ if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
 fi
 
 cd "$ROOT_DIR"
-rm -rf "$APP_DIR" "$DMG_PATH" "$ZIP_PATH"
+rm -rf "$APP_DIR" "$DMG_PATH" "$ZIP_PATH" "$PKG_PATH" "$INSTALLER_DIR"
 mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
 
 swift build -c release --product "$PRODUCT"
@@ -29,11 +31,21 @@ chmod 755 "$APP_DIR/Contents/MacOS/$PRODUCT"
 codesign --force --deep --sign - "$APP_DIR"
 codesign --verify --deep --strict "$APP_DIR"
 
+# Build a real Installer package that places the app in /Applications.
+pkgbuild --component "$APP_DIR" \
+  --install-location /Applications \
+  --identifier com.sooneocean.MemoryGuard \
+  --version "$VERSION" \
+  "$PKG_PATH" >/dev/null
+
 ditto -c -k --sequesterRsrc --keepParent "$APP_DIR" "$ZIP_PATH"
-hdiutil create -volname "Memory Guard $VERSION" -srcfolder "$APP_DIR" \
+mkdir -p "$INSTALLER_DIR"
+cp "$PKG_PATH" "$INSTALLER_DIR/"
+hdiutil create -volname "Memory Guard Installer $VERSION" -srcfolder "$INSTALLER_DIR" \
   -ov -format UDZO "$DMG_PATH" >/dev/null
 
 echo "Created:"
 echo "  $APP_DIR"
 echo "  $ZIP_PATH"
+echo "  $PKG_PATH"
 echo "  $DMG_PATH"

@@ -43,9 +43,11 @@ To create a local macOS application bundle and installer image:
 bash scripts/package-macos.sh 0.1.0
 ```
 
-This writes a `.app`, `.zip`, and `.dmg` under `dist/`. The artifacts are
-ad-hoc signed for local testing; Apple Developer signing and notarization are
-required before distributing them as a trusted public macOS release.
+This writes a `.app`, `.pkg` installer, `.zip`, and installer `.dmg` under
+`dist/`. Open the DMG and double-click the `.pkg` to install Memory Guard into
+`/Applications`. The artifacts are ad-hoc signed for local testing; Apple
+Developer signing and notarization are required before distributing them as a
+trusted public macOS release.
 
 The test wrapper adds the macOS `Testing.framework` search path required by
 the current SwiftPM test targets. The AppKit executable is developed as a
