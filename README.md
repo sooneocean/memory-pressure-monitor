@@ -37,6 +37,16 @@ swift build -c release
 bash scripts/test.sh
 ```
 
+To create a local macOS application bundle and installer image:
+
+```bash
+bash scripts/package-macos.sh 0.1.0
+```
+
+This writes a `.app`, `.zip`, and `.dmg` under `dist/`. The artifacts are
+ad-hoc signed for local testing; Apple Developer signing and notarization are
+required before distributing them as a trusted public macOS release.
+
 The test wrapper adds the macOS `Testing.framework` search path required by
 the current SwiftPM test targets. The AppKit executable is developed as a
 SwiftPM executable; packaging, signing, notarization, and distribution are
