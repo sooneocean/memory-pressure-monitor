@@ -42,10 +42,10 @@ bash scripts/test.sh
 For your own Mac, install the current personal-test release from Terminal:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/sooneocean/memory-pressure-monitor/v0.1.1/scripts/install-local.sh | bash
+curl -fsSL https://raw.githubusercontent.com/sooneocean/memory-pressure-monitor/v0.1.2/scripts/install-local.sh | bash
 ```
 
-The installer downloads only from this repository's `v0.1.1` release, verifies
+The installer downloads only from this repository's `v0.1.2` release, verifies
 the package SHA-256 checksum, and asks macOS for an administrator password to
 install the app into `/Applications`. It removes quarantine metadata only from
 the temporary package it downloaded; it does not disable Gatekeeper, SIP, or
@@ -60,7 +60,7 @@ treated as a trusted public distribution method.
 To create a local macOS application bundle and installer image:
 
 ```bash
-bash scripts/package-macos.sh 0.1.1
+bash scripts/package-macos.sh 0.1.2
 ```
 
 This writes a `.app`, `.pkg` installer, `.zip`, installer `.dmg`, and

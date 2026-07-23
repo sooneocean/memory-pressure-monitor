@@ -3,7 +3,7 @@ set -euo pipefail
 
 REPOSITORY="sooneocean/memory-pressure-monitor"
 APP_PATH="/Applications/Memory Guard.app"
-VERSION="0.1.1"
+VERSION="0.1.2"
 DRY_RUN=false
 
 usage() {
@@ -61,7 +61,7 @@ download() {
 echo "Memory Guard personal-test installer"
 echo "Version: $VERSION"
 echo "Install target: $APP_PATH"
-echo "Downloading trusted release assets from $REPOSITORY…"
+echo "Downloading trusted release assets from ${REPOSITORY}…"
 download "$RELEASE_URL/$PKG_NAME" "$PKG_PATH"
 download "$RELEASE_URL/$CHECKSUM_NAME" "$CHECKSUM_PATH"
 
